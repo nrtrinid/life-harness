@@ -44,6 +44,8 @@ from app.synthesis_models import (
     DeepSynthesisQueuedBody,
     DeepSynthesisRequest,
 )
+from app.coding_models import CodingChatRequest, CodingChatResponse
+from app.coding_chat import run_coding_chat
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +257,68 @@ def deep_synthesis_jobs_endpoint(
             json.dumps(route.to_dict(), sort_keys=True),
         )
     return create_deep_synthesis_job(request)
+
+
+@app.post("/ai/coding/chat", response_model=CodingChatResponse)
+def coding_chat_endpoint(request: CodingChatRequest) -> CodingChatResponse:
+    """Dedicated non-streaming coding lane — not Raw Lab, no board/memories."""
+    if request.stream:
+        raise HTTPException(
+            status_code=422,
+            detail="stream=true is not supported on /ai/coding/chat; use /ai/coding/chat/stream",
+        )
+    provider = get_provider()
+    logger.info(
+        "coding_chat provider=%s model_alias=%s message_count=%d stream=%s",
+        provider.name,
+        request.model_alias,
+        len(request.messages),
+        request.stream,
+    )
+    try:
+        return run_coding_chat(request, provider=provider)
+    except ProviderInputError as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    except ProviderNotReadyError as exc:
+        raise HTTPException(status_code=503, detail=exc.message) from exc
+
+@app.post("/ai/coding/chat/stream")
+def coding_chat_stream_endpoint(request: CodingChatRequest) -> StreamingResponse:
+    """True incremental coding SSE — typed events, not Raw Lab chunk contract."""
+    from app.coding_stream import iter_coding_chat_sse
+
+    provider = get_provider()
+    logger.info(
+        "coding_chat_stream provider=%s model_alias=%s message_count=%d",
+        provider.name,
+        request.model_alias,
+        len(request.messages),
+    )
+    try:
+        # Validate early so failures are HTTP pre-stream errors when possible.
+        from app.coding_chat import validate_coding_request, _tools_requested
+
+        validate_coding_request(request)
+        if _tools_requested(request):
+            raise ProviderInputError(
+                "structured tool streaming is deferred to Coding Slice C3; "
+                "use non-streaming /ai/coding/chat for tool requests"
+            )
+        stream_iter = iter_coding_chat_sse(request, provider=provider)
+    except ProviderInputError as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    except ProviderNotReadyError as exc:
+        raise HTTPException(status_code=503, detail=exc.message) from exc
+
+    return StreamingResponse(
+        stream_iter,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/ai/jobs/{job_id}", response_model=AiJobStatusResponse)
