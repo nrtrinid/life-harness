@@ -319,6 +319,9 @@ class Attempt:
     checks_passed: int = 0
     checks_total: int = 0
     output_preview: str = ""
+    # Populated only with --record-full-output, for offline qualitative scoring.
+    # Callers must keep the resulting file inside an ignored artifact directory.
+    output_full: str | None = None
 
 
 def assert_loopback(base_url: str) -> None:
@@ -358,13 +361,16 @@ def _iter_sse_payloads(lines: Iterable[str]) -> Iterator[str]:
             yield raw.split(":", 1)[1].strip()
 
 
-def _score_output(prompt: dict[str, Any], output: str, attempt: Attempt) -> None:
+def _score_output(prompt: dict[str, Any], output: str, attempt: Attempt,
+                  *, record_full: bool = False) -> None:
     checks = [run_check(c, output) for c in prompt.get("checks", [])]
     attempt.checks = checks
     attempt.checks_total = len(checks)
     attempt.checks_passed = sum(1 for c in checks if c["passed"] is True)
     attempt.output_chars = len(output)
     attempt.output_preview = output[:160].replace("\n", " ")
+    if record_full:
+        attempt.output_full = output
     sentinel = detect_mock_sentinel(output)
     if sentinel:
         attempt.failure_category = FailureCategory.MOCK_SENTINEL
@@ -374,7 +380,8 @@ def _score_output(prompt: dict[str, Any], output: str, attempt: Attempt) -> None
 
 
 def run_non_streaming(client: httpx.Client, prompt: dict[str, Any],
-                      payload: dict[str, Any], attempt: Attempt) -> Attempt:
+                      payload: dict[str, Any], attempt: Attempt,
+                      *, record_full: bool = False) -> Attempt:
     t0 = time.perf_counter()
     try:
         response = client.post("/ai/coding/chat", json=payload)
@@ -409,12 +416,13 @@ def run_non_streaming(client: httpx.Client, prompt: dict[str, Any],
 
     attempt.stop_reason = body.get("stop_reason")
     text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
-    _score_output(prompt, text, attempt)
+    _score_output(prompt, text, attempt, record_full=record_full)
     return attempt
 
 
 def run_streaming(client: httpx.Client, prompt: dict[str, Any],
-                  payload: dict[str, Any], attempt: Attempt) -> Attempt:
+                  payload: dict[str, Any], attempt: Attempt,
+                  *, record_full: bool = False) -> Attempt:
     t0 = time.perf_counter()
     parts: list[str] = []
     terminal: list[str] = []
@@ -464,7 +472,7 @@ def run_streaming(client: httpx.Client, prompt: dict[str, Any],
     attempt.exactly_one_terminal = len(terminal) == 1
 
     text = "".join(parts)
-    _score_output(prompt, text, attempt)
+    _score_output(prompt, text, attempt, record_full=record_full)
 
     # Terminal-event correctness is judged after content scoring so that a
     # malformed stream is never reported as a clean success.
@@ -483,7 +491,8 @@ def run_streaming(client: httpx.Client, prompt: dict[str, Any],
 def execute_attempt(client: httpx.Client, prompt: dict[str, Any],
                     defaults: dict[str, Any], *, mode: str, iteration: int,
                     measured: bool, model_alias: str,
-                    max_tokens_override: int | None) -> Attempt:
+                    max_tokens_override: int | None,
+                    record_full: bool = False) -> Attempt:
     attempt = Attempt(
         prompt_id=str(prompt["id"]), mode=mode, iteration=iteration, measured=measured
     )
@@ -492,8 +501,8 @@ def execute_attempt(client: httpx.Client, prompt: dict[str, Any],
         stream=(mode == "streaming"), max_tokens_override=max_tokens_override,
     )
     if mode == "streaming":
-        return run_streaming(client, prompt, payload, attempt)
-    return run_non_streaming(client, prompt, payload, attempt)
+        return run_streaming(client, prompt, payload, attempt, record_full=record_full)
+    return run_non_streaming(client, prompt, payload, attempt, record_full=record_full)
 
 
 # --------------------------------------------------------------------------- #
@@ -654,6 +663,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Path to write structured JSON evidence")
     parser.add_argument("--sample-resources", action="store_true",
                         help="Sample process/GPU memory (Windows counters)")
+    parser.add_argument("--record-full-output", action="store_true",
+                        help="Record complete model output for offline qualitative "
+                             "scoring. Write only into an ignored artifact directory.")
     return parser
 
 
@@ -695,12 +707,14 @@ def main(argv: list[str] | None = None) -> int:
                         client, prompt, defaults, mode=mode, iteration=i,
                         measured=False, model_alias=args.model_alias,
                         max_tokens_override=args.max_tokens,
+                        record_full=args.record_full_output,
                     ))
                 for i in range(args.repetitions):
                     attempt = execute_attempt(
                         client, prompt, defaults, mode=mode, iteration=i,
                         measured=True, model_alias=args.model_alias,
                         max_tokens_override=args.max_tokens,
+                        record_full=args.record_full_output,
                     )
                     attempts.append(attempt)
                     print(
@@ -738,6 +752,7 @@ def main(argv: list[str] | None = None) -> int:
             "modes": modes,
             "max_tokens_override": args.max_tokens,
             "timeout_s": args.timeout,
+            "record_full_output": args.record_full_output,
         },
         "resource_samples": resource_samples,
         "peak_gpu_dedicated_mb": max(peak_gpu) if peak_gpu else None,
