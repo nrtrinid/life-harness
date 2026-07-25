@@ -86,9 +86,11 @@ class LocalCodingProvider:
         )
         self._configured_alias = configured
         self._allowed_models = frozenset({configured, HARDCODED_MODEL_ALIAS})
-        self._stream_tools_enabled = bool(
-            getattr(settings, "enable_local_coding_stream_tools", False)
-        ) if settings is not None else False
+        self._stream_tools_enabled = (
+            bool(getattr(settings, "enable_local_coding_stream_tools", False))
+            if settings is not None
+            else False
+        )
 
     def _c3_eligibility(self, request: MessagesRequest) -> tuple[bool, str]:
         """Decide whether a streamed tool-bearing request may take the C3 path.
@@ -198,35 +200,7 @@ class LocalCodingProvider:
     def complete(self, request: MessagesRequest, *, scenario: str) -> MessagesResponse:
         self.plan(request, scenario=scenario)
         body = translate_messages_to_coding(request)
-        try:
-            upstream = self._client.post_coding_chat(body)
-        except UpstreamOfflineError as exc:
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=502
-            ) from exc
-        except UpstreamTimeoutError as exc:
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=504
-            ) from exc
-        except UpstreamHttpError as exc:
-            status = exc.status if 400 <= exc.status < 600 else 502
-            if status == 200:
-                status = 502
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=status
-            ) from exc
-        except UpstreamResponseTooLargeError as exc:
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=502
-            ) from exc
-        except UpstreamEmptyAnswerError as exc:
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=502
-            ) from exc
-        except UpstreamProtocolError as exc:
-            raise PreStreamProviderError(
-                exc.message, error_type="api_error", status_code=502
-            ) from exc
+        upstream = self._post_coding(body)
 
         usage = Usage(
             input_tokens=upstream.usage.input_tokens,

@@ -239,6 +239,21 @@ def test_14d_empty_text_result_rejected():
         encode_text_result(message_id="m", model="m", text="   ")
 
 
+def test_14e_truncated_result_reports_max_tokens_not_end_turn():
+    """A truncated answer must not be presented as a clean completion."""
+    events = encode_coding_response(
+        message_id="m", model="m", stop_reason="max_tokens",
+        content_blocks=[{"type": "text", "text": "partial answer"}])
+    assert accumulate(events)["stop_reason"] == "max_tokens"
+
+
+def test_14f_normal_text_still_reports_end_turn():
+    events = encode_coding_response(
+        message_id="m", model="m", stop_reason="end_turn",
+        content_blocks=[{"type": "text", "text": "done"}])
+    assert accumulate(events)["stop_reason"] == "end_turn"
+
+
 # ============================================================= 15-20 continuation
 
 

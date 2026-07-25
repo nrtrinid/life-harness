@@ -46,8 +46,13 @@ def encode_text_result(
     text: str,
     output_tokens: int = 0,
     input_tokens: int = 0,
+    stop_reason: str = "end_turn",
 ) -> list[tuple[str, dict[str, Any]]]:
-    """message_start → text block → deltas → stop → message_delta → message_stop."""
+    """message_start → text block → deltas → stop → message_delta → message_stop.
+
+    ``stop_reason`` is passed through so a truncated result stays reported as
+    ``max_tokens`` instead of being silently presented as a clean ``end_turn``.
+    """
     if not text.strip():
         raise PreStreamProviderError(
             "local coding stream: refusing to encode an empty text result",
@@ -64,7 +69,9 @@ def encode_text_result(
     for piece in _chunk(text, TEXT_DELTA_CHARS):
         out.append(ev.content_block_delta_text(index=0, text=piece))
     out.append(ev.content_block_stop(index=0))
-    out.append(ev.message_delta(stop_reason="end_turn", output_tokens=output_tokens))
+    out.append(
+        ev.message_delta(stop_reason=stop_reason, output_tokens=output_tokens)
+    )
     out.append(ev.message_stop())
     return out
 
@@ -193,4 +200,5 @@ def encode_coding_response(
         text=text,
         output_tokens=output_tokens,
         input_tokens=input_tokens,
+        stop_reason="max_tokens" if stop_reason == "max_tokens" else "end_turn",
     )
