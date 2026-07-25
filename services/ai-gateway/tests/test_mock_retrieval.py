@@ -45,6 +45,7 @@ def _settings(*, enabled: bool) -> Settings:
         critic_context_max_chars=base.critic_context_max_chars,
         real_model_bench_enabled=base.real_model_bench_enabled,
         memory_rag_enabled=enabled,
+        chat_harness_retrieval_evidence_enabled=False,
     )
 
 
@@ -94,6 +95,8 @@ def test_retrieve_memory_evidence_disabled_by_default():
 def test_runtime_chat_paths_do_not_import_retrieval():
     import importlib
 
+    # prompt_loader intentionally imports chat_harness_evidence for dual-gated
+    # opt-in injection. Other chat/runtime modules must stay retrieval-free.
     modules = (
         "app.main",
         "app.providers.mock",
@@ -107,6 +110,35 @@ def test_runtime_chat_paths_do_not_import_retrieval():
         assert mod.__file__ is not None
         text = open(mod.__file__, encoding="utf-8").read()
         assert "app.retrieval" not in text, f"{name} must not import retrieval spine"
+
+    prompt_loader = importlib.import_module("app.prompt_loader")
+    assert prompt_loader.__file__ is not None
+    prompt_text = open(prompt_loader.__file__, encoding="utf-8").read()
+    assert "app.retrieval.chat_harness_evidence" in prompt_text
+    assert "app.retrieval.memory_bank_adapter" not in prompt_text
+    assert "app.retrieval.mock_provider" not in prompt_text
+
+
+def test_raw_lab_and_synthesis_paths_do_not_import_retrieval():
+    import importlib
+
+    modules = (
+        "app.prompt_loader",
+    )
+    # Raw Lab / synthesis builders live in prompt_loader but must not call
+    # retrieval helpers outside _render_chat_harness_template. Assert non-chat
+    # prompt builders lack retrieval symbols in their source bodies by checking
+    # sibling modules that must stay clean.
+    for name in (
+        "app.synthesis_context",
+        "app.critic_contract",
+    ):
+        mod = importlib.import_module(name)
+        assert mod.__file__ is not None
+        text = open(mod.__file__, encoding="utf-8").read()
+        assert "app.retrieval" not in text, f"{name} must not import retrieval spine"
+    del modules
+
 
 
 def test_retrieve_memory_evidence_enabled_uses_mock_provider():

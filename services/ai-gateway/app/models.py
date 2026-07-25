@@ -418,6 +418,11 @@ class ChatHarnessRequest(StrictModel):
     thread_state: ChatHarnessThreadState = Field(default_factory=ChatHarnessThreadState)
     reasoning_depth: ReasoningDepth = ReasoningDepth.fast
     context_packet: "AiContextPacketWire | None" = None
+    # Canonical Memory Bank source records only (not pre-ranked evidence). Gateway
+    # re-runs eligibility/adaptation before any Chat Harness prompt injection.
+    # list[Any] so malformed entries fail closed in the adapter rather than 422-ing
+    # the entire Chat Harness turn.
+    memory_bank_records: list[Any] | None = None
 
     @model_validator(mode="before")
     @classmethod

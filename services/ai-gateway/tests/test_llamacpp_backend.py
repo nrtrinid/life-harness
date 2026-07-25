@@ -69,6 +69,10 @@ def _settings(**overrides) -> Settings:
         memory_rag_enabled=overrides.pop(
             "memory_rag_enabled", base.memory_rag_enabled
         ),
+        chat_harness_retrieval_evidence_enabled=overrides.pop(
+            "chat_harness_retrieval_evidence_enabled",
+            base.chat_harness_retrieval_evidence_enabled,
+        ),
         **overrides,
     )
 
