@@ -382,6 +382,7 @@ class OpenVinoBackend:
         worker_error: list[BaseException] = []
         # Completion/error are observable independent of text-queue capacity.
         worker_finished = threading.Event()
+        worker_completed_normally = threading.Event()
 
         def _streamer_callback(subword: str) -> Any:
             if cancel_event.is_set():
@@ -420,6 +421,9 @@ class OpenVinoBackend:
                 else:
                     streamer = _streamer_callback
                 self._pipeline.generate(chat_history, config, streamer=streamer)
+                # ``generate`` returning is the only positive evidence of natural
+                # completion. Queue exhaustion alone can also follow a disconnect.
+                worker_completed_normally.set()
             except BaseException as exc:  # noqa: BLE001 — surface via worker_error
                 worker_error.append(exc)
             finally:
@@ -428,6 +432,7 @@ class OpenVinoBackend:
 
         future = self._ownership.run_streaming_worker(worker=_worker)
 
+        completed_normally = False
         try:
             while True:
                 if worker_finished.is_set() and fragment_queue.empty():
@@ -444,8 +449,22 @@ class OpenVinoBackend:
                     break
                 if item:
                     yield item
-        finally:
+            completed_normally = (
+                worker_completed_normally.is_set()
+                and not cancel_event.is_set()
+                and not worker_error
+            )
+        except GeneratorExit:
+            # The HTTP response consumer stopped early. This must remain distinct
+            # from a model that returned normally after all chunks were consumed.
             cancel_event.set()
+            raise
+        finally:
+            # Request cancellation only for an interrupted or failed stream. The
+            # previous unconditional set made every natural completion look
+            # cancelled to the outer SSE translator.
+            if not completed_normally:
+                cancel_event.set()
             # Wait for worker so ownership is released before returning.
             try:
                 future.result(timeout=max(5.0, float(self._settings.timeout_seconds)))
