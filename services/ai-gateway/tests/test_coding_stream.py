@@ -6,12 +6,15 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.backends.openvino_backend import OpenVinoBackend, detect_streaming_capability
 from app.backends.pipeline_ownership import PipelineOwnership
+from app.coding_models import CodingChatRequest
+from app.coding_stream import coding_chat_stream_with_backend
 from app.config import get_settings
 from app.main import app
 from app.providers.base import ProviderNotReadyError
@@ -42,6 +45,46 @@ def _body(**overrides: object) -> dict:
     }
     base.update(overrides)
     return base
+
+
+class _FakeStreamingPipeline:
+    def __init__(self, chunks: list[str], error: BaseException | None = None) -> None:
+        self.chunks = chunks
+        self.error = error
+        self.calls = 0
+
+    def generate(self, _history, _config, *, streamer) -> None:  # noqa: ANN001
+        self.calls += 1
+        for chunk in self.chunks:
+            streamer(chunk)
+        if self.error is not None:
+            raise self.error
+
+
+def _backend_stream_events(
+    monkeypatch: pytest.MonkeyPatch,
+    pipeline: _FakeStreamingPipeline,
+    *,
+    cancel_event: threading.Event | None = None,
+    backend: OpenVinoBackend | None = None,
+) -> tuple[list[dict], OpenVinoBackend]:
+    """Run the real backend queue/finalizer path with a deterministic pipeline."""
+    import app.coding_stream as coding_stream
+
+    backend = backend or OpenVinoBackend(get_settings())
+    backend._pipeline = pipeline  # type: ignore[assignment]
+    backend._streaming_capable = True
+    slots = SimpleNamespace(acquire=lambda _slot: SimpleNamespace(backend=backend))
+    monkeypatch.setattr(coding_stream, "get_slot_manager", lambda: slots)
+    request = CodingChatRequest.model_validate(_body(stream=False))
+    raw = list(
+        coding_chat_stream_with_backend(
+            request,
+            backend=backend,
+            cancel_event=cancel_event,
+        )
+    )
+    return _parse_sse("".join(raw)), backend
 
 
 def test_stream_content_type_and_ordering(client: TestClient) -> None:
@@ -113,6 +156,100 @@ def test_mid_stream_error(client: TestClient) -> None:
     assert events[0]["type"] == "start"
     assert any(e["type"] == "delta" for e in events)
     assert events[-1]["type"] == "error"
+
+
+def test_backend_natural_completion_emits_done_and_releases_shared_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipeline = _FakeStreamingPipeline(["one", " two"])
+    events, backend = _backend_stream_events(monkeypatch, pipeline)
+
+    assert [event["type"] for event in events] == ["start", "delta", "delta", "done"]
+    assert "".join(event["text"] for event in events if event["type"] == "delta") == "one two"
+    assert backend._ownership.busy is False
+
+    # The same physical backend can serve another coding stream after completion.
+    repeat, _ = _backend_stream_events(monkeypatch, pipeline, backend=backend)
+    assert repeat[-1]["type"] == "done"
+    assert pipeline.calls == 2
+
+
+def test_backend_empty_natural_completion_is_not_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events, backend = _backend_stream_events(monkeypatch, _FakeStreamingPipeline([]))
+
+    assert events[-1]["type"] == "error"
+    assert events[-1]["message"] == "coding model returned empty output"
+    assert backend._ownership.busy is False
+
+
+def test_backend_provider_failure_is_not_misclassified_as_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events, backend = _backend_stream_events(
+        monkeypatch,
+        _FakeStreamingPipeline(["partial"], error=RuntimeError("boom")),
+    )
+
+    assert events[-1]["type"] == "error"
+    assert events[-1]["message"] == "coding stream failed"
+    assert backend._ownership.busy is False
+
+
+def test_explicit_cancellation_remains_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.coding_stream as coding_stream
+
+    class _CancelledBackend:
+        def supports_generation_top_p(self) -> bool:
+            return True
+
+        def generate_chat_iter(self, **kwargs):  # noqa: ANN003
+            yield "partial"
+            kwargs["cancel_event"].set()
+
+    backend = _CancelledBackend()
+    slots = SimpleNamespace(acquire=lambda _slot: SimpleNamespace(backend=backend))
+    monkeypatch.setattr(coding_stream, "get_slot_manager", lambda: slots)
+    request = CodingChatRequest.model_validate(_body(stream=False))
+    events = _parse_sse(
+        "".join(coding_chat_stream_with_backend(request, backend=backend))
+    )
+
+    assert [event["type"] for event in events] == ["start", "delta", "error"]
+    assert events[-1]["message"] == "coding stream cancelled"
+
+
+def test_client_disconnect_cancels_without_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.coding_stream as coding_stream
+
+    closed = threading.Event()
+
+    class _DisconnectBackend:
+        def supports_generation_top_p(self) -> bool:
+            return True
+
+        def generate_chat_iter(self, **kwargs):  # noqa: ANN003
+            try:
+                yield "partial"
+                while not kwargs["cancel_event"].wait(timeout=0.01):
+                    pass
+            finally:
+                closed.set()
+
+    backend = _DisconnectBackend()
+    slots = SimpleNamespace(acquire=lambda _slot: SimpleNamespace(backend=backend))
+    monkeypatch.setattr(coding_stream, "get_slot_manager", lambda: slots)
+    request = CodingChatRequest.model_validate(_body(stream=False))
+    stream = coding_chat_stream_with_backend(request, backend=backend)
+    assert '"type": "start"' in next(stream)
+    assert '"type": "delta"' in next(stream)
+    stream.close()
+    assert closed.wait(timeout=1)
 
 
 def test_non_stream_route_still_rejects_stream_flag(client: TestClient) -> None:
