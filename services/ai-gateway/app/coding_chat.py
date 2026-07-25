@@ -13,6 +13,12 @@ from app.coding_models import (
     CodingTextBlock,
     CodingUsage,
 )
+from app.coding_semantic import (
+    CodingTextResult,
+    CodingToolUseResult,
+    finalize_semantic_result,
+    new_tool_use_id,
+)
 from app.coding_tools_schema import validate_tool_definitions
 from app.coding_transcript import validate_coding_transcript
 from app.config import Settings, get_settings
@@ -143,16 +149,20 @@ def flatten_coding_text(content: str | list[Any]) -> str:
     return "".join(parts)
 
 
+def build_coding_system(request: CodingChatRequest) -> str:
+    """Coding system shell plus any caller-supplied system instructions."""
+    coding_shell = build_coding_system_prompt()
+    caller_system = (request.system or "").strip()
+    if caller_system:
+        return f"{coding_shell}\n\n# Caller system instructions\n{caller_system}"
+    return coding_shell
+
+
 def build_coding_history(
     request: CodingChatRequest,
 ) -> tuple[str, list[ConversationTurn], str]:
     """Return (system, prior_turns, latest_user_message) for text-only backends."""
-    coding_shell = build_coding_system_prompt()
-    caller_system = (request.system or "").strip()
-    if caller_system:
-        system = f"{coding_shell}\n\n# Caller system instructions\n{caller_system}"
-    else:
-        system = coding_shell
+    system = build_coding_system(request)
 
     prior = request.messages[:-1]
     history = [
@@ -209,6 +219,92 @@ def assert_openvino_tools_not_requested(request: CodingChatRequest) -> None:
         raise ProviderNotReadyError(OPENVINO_TOOLS_NOT_READY)
 
 
+def _run_real_tool_turn(
+    request: CodingChatRequest,
+    *,
+    backend: Any,
+    overrides: dict[str, Any],
+) -> CodingChatResponse:
+    """One bounded model turn with the native tool template (Slice C2, gated).
+
+    The gateway transports and validates only: it advertises the bounded tool
+    set, renders the transcript, runs exactly one generation, and converts the
+    model's reply into either final text or a single ``tool_use`` block. It
+    never executes a tool and never continues the loop itself.
+    """
+    from app import coding_real_tools as rt
+
+    assert request.tools is not None
+    exhausted = rt.turns_exhausted(request.messages)
+    rounds = rt.completed_tool_rounds(request.messages)
+
+    tool_specs = [] if exhausted else rt.build_tool_specs(request.tools)
+    system = rt.build_tool_mode_system(
+        build_coding_system(request), tools_exhausted=exhausted
+    )
+    turns = rt.build_tool_aware_turns(request.messages)
+
+    raw = backend.generate_chat_with_tools(
+        system=system,
+        turns=turns,
+        tool_specs=tool_specs,
+        generation_overrides=overrides,
+    )
+    text = sanitize_raw_lab_text(str(raw or ""))
+
+    allowed = {t.name for t in request.tools}
+    parsed = rt.parse_model_tool_output(text, allowed_names=allowed)
+
+    if isinstance(parsed, rt.ParsedToolCall) and exhausted:
+        rt.log_tool_turn(
+            tool_count=len(request.tools),
+            message_count=len(request.messages),
+            rounds=rounds,
+            outcome="rejected_turn_budget_exhausted",
+            tool_name=parsed.name,
+        )
+        raise ProviderInputError(
+            "tool turn budget exhausted "
+            f"({rt.MAX_REAL_TOOL_CONTINUATION_TURNS}); model must answer directly"
+        )
+
+    schemas = {
+        t.name: (t.input_schema or {}) for t in request.tools
+    }
+    if isinstance(parsed, rt.ParsedToolCall):
+        rt.log_tool_turn(
+            tool_count=len(request.tools),
+            message_count=len(request.messages),
+            rounds=rounds,
+            outcome="tool_use",
+            tool_name=parsed.name,
+        )
+        return finalize_semantic_result(
+            response_id=_new_response_id(),
+            model_alias=request.model_alias,
+            result=CodingToolUseResult(
+                tool_id=new_tool_use_id(),
+                name=parsed.name,
+                input=parsed.arguments,
+                leading_text=parsed.leading_text,
+            ),
+            tool_schemas=schemas,
+        )
+
+    rt.log_tool_turn(
+        tool_count=len(request.tools),
+        message_count=len(request.messages),
+        rounds=rounds,
+        outcome="text",
+    )
+    return finalize_semantic_result(
+        response_id=_new_response_id(),
+        model_alias=request.model_alias,
+        result=CodingTextResult(text=parsed.text),
+        tool_schemas=schemas,
+    )
+
+
 def run_coding_chat(
     request: CodingChatRequest,
     *,
@@ -235,7 +331,6 @@ def coding_chat_with_backend(
     """Shared OpenVINO path used by providers (text-only in C1)."""
     resolved = settings or get_settings()
     validate_coding_request(request)
-    assert_openvino_tools_not_requested(request)
 
     slot_manager = get_slot_manager()
     acquired = slot_manager.acquire("coding_fast")
@@ -256,8 +351,6 @@ def coding_chat_with_backend(
             "coding_fast must share the companion_fast OpenVINO backend instance"
         )
 
-    system, history, message = build_coding_history(request)
-
     supports_top_p = bool(
         getattr(backend, "supports_generation_top_p", lambda: False)()
     )
@@ -266,6 +359,21 @@ def coding_chat_with_backend(
         settings=resolved,
         config_supports_top_p=supports_top_p,
     )
+
+    # Slice C2: gated real tool path. Fails closed to the C1 rejection whenever
+    # the gate is off or any precondition is unmet.
+    if _tools_requested(request):
+        from app.coding_real_tools import real_tools_eligible
+
+        eligible, reason = real_tools_eligible(
+            request, settings=resolved, backend=backend
+        )
+        if not eligible:
+            logger.info("coding_real_tools_rejected reason=%s", reason)
+            raise ProviderNotReadyError(OPENVINO_TOOLS_NOT_READY)
+        return _run_real_tool_turn(request, backend=backend, overrides=overrides)
+
+    system, history, message = build_coding_history(request)
 
     generate = getattr(backend, "generate_chat", None)
     if generate is None:

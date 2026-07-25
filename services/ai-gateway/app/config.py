@@ -151,6 +151,10 @@ class Settings:
 
     memory_rag_enabled: bool
 
+    # Slice C2 real model-facing tool contract. Defaults OFF so any Settings
+    # constructed without it keeps the C1 rejection.
+    enable_real_coding_tools: bool = False
+
     @classmethod
 
     def from_env(cls) -> "Settings":
@@ -273,6 +277,11 @@ class Settings:
             real_model_bench_enabled=_env_flag("SCOUT_REAL_MODEL_BENCH", False),
 
             memory_rag_enabled=_env_flag("SCOUT_MEMORY_RAG_ENABLED", False),
+
+            # Slice C2 real model-facing tool contract — default OFF.
+            enable_real_coding_tools=_env_flag(
+                "SCOUT_ENABLE_REAL_CODING_TOOLS", False
+            ),
 
         )
 

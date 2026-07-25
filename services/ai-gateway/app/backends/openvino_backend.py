@@ -341,6 +341,42 @@ class OpenVinoBackend:
 
         return self._run_generate(chat_history, config)
 
+    def generate_chat_with_tools(
+        self,
+        *,
+        system: str,
+        turns: list[dict[str, Any]],
+        tool_specs: list[dict[str, Any]],
+        generation_overrides: dict[str, Any] | None = None,
+    ) -> str:
+        """Non-streaming generation using the model's **native** tool template.
+
+        ``tool_specs`` are passed to ``ChatHistory.set_tools`` so the shipped
+        chat template renders the official ``<tools>`` preamble and the model
+        replies with ``<tool_call>``. No custom envelope is constructed here,
+        and nothing in this method executes a tool.
+        """
+        self.ensure_ready()
+        assert self._pipeline is not None
+        if ov_genai is None:
+            raise ProviderNotReadyError(missing_deps_message())
+
+        config = self.coding_generation_config(generation_overrides)
+        chat_history = ov_genai.ChatHistory()
+        chat_history.set_extra_context({"enable_thinking": False})
+        if tool_specs:
+            chat_history.set_tools(tool_specs)
+        chat_history.append({"role": "system", "content": system})
+        for turn in turns:
+            chat_history.append(turn)
+        return self._run_generate(chat_history, config)
+
+    def supports_native_tool_template(self) -> bool:
+        """True when the runtime can feed tool definitions into the template."""
+        if not _OPENVINO_IMPORTABLE or ov_genai is None:
+            return False
+        return hasattr(ov_genai.ChatHistory, "set_tools")
+
     def generate(self, prompt: str) -> str:
         self.ensure_ready()
         assert self._pipeline is not None
