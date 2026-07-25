@@ -50,6 +50,10 @@ class Settings:
     )
     local_coding_max_response_bytes: int = DEFAULT_LOCAL_CODING_MAX_RESPONSE_BYTES
     local_coding_model_alias: str = DEFAULT_LOCAL_CODING_MODEL_ALIAS
+    # Slice C3: streamed client protocol over buffered local tool generation.
+    # Default OFF. The ai-gateway's own SCOUT_ENABLE_REAL_CODING_TOOLS gate is
+    # still required — this flag alone does not enable real tool use.
+    enable_local_coding_stream_tools: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -120,6 +124,9 @@ class Settings:
             local_coding_model_alias=os.getenv(
                 "ACGW_LOCAL_CODING_MODEL_ALIAS",
                 DEFAULT_LOCAL_CODING_MODEL_ALIAS,
+            ),
+            enable_local_coding_stream_tools=_env_flag(
+                "ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS", False
             ),
         )
 

@@ -285,12 +285,42 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             )
             return JSONResponse(content=response.model_dump(mode="json"))
 
+        # Coding Slice C3: a provider may pre-compute a complete streamed
+        # response from a buffered backend call. Doing it here — before the
+        # StreamingResponse exists — keeps backend failures as typed HTTP
+        # errors instead of a half-open SSE stream. Providers without the hook,
+        # and requests the provider declines (returns None), are unaffected.
+        prepared: list[tuple[str, dict[str, Any]]] | None = None
+        prepare_stream = getattr(provider, "prepare_stream", None)
+        if prepare_stream is not None:
+            try:
+                prepared = prepare_stream(body, scenario=scenario)
+            except PreStreamProviderError as exc:
+                log_request_meta(
+                    cfg,
+                    request_id=request_id,
+                    model=body.model,
+                    scenario=scenario,
+                    stream=True,
+                    input_chars=input_chars,
+                    message_count=len(body.messages),
+                    tool_count=len(body.tools or []),
+                    status=exc.status_code,
+                    extra={"elapsed_ms": timer.ms()},
+                )
+                return _http_anthropic_error(
+                    exc.status_code, type_=exc.error_type, message=exc.message
+                )
+
         def event_stream() -> Iterator[bytes]:
             event_types: list[str] = []
             try:
-                for event_name, payload in provider.stream_events(
-                    body, scenario=scenario
-                ):
+                source = (
+                    iter(prepared)
+                    if prepared is not None
+                    else provider.stream_events(body, scenario=scenario)
+                )
+                for event_name, payload in source:
                     event_types.append(event_name)
                     yield format_sse(event_name, payload).encode("utf-8")
                 log_request_meta(

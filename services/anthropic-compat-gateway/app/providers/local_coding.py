@@ -12,8 +12,10 @@ from typing import Any, Iterator
 from app.config import Settings
 from app.models import MessagesRequest, MessagesResponse, Usage
 from app.providers.base import MockPlan, MidStreamProviderError, PreStreamProviderError
+from app.translate.coding_stream_tools import encode_coding_response
 from app.translate.coding_tools import (
     anthropic_content_from_upstream,
+    _messages_have_tool_blocks,
     translate_messages_to_coding,
 )
 from app.upstream.coding_client import CodingClient
@@ -28,6 +30,17 @@ from app.upstream.errors import (
 )
 
 HARDCODED_MODEL_ALIAS = "acgw-local-coding"
+
+#: Tools advertisable on the streamed (C3) path. Mirrors the ai-gateway's own
+#: allowlist; both layers reject independently.
+STREAM_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
+
+#: Returned verbatim when the C3 gate is off, so a disabled deployment keeps the
+#: exact pre-C3 rejection wording that existing clients and tests rely on.
+STREAM_TOOLS_DISABLED_MESSAGE = (
+    "local_coding tool streaming is deferred to Coding Slice C3; "
+    "use non-streaming requests for tools"
+)
 
 
 def _new_message_id() -> str:
@@ -73,6 +86,31 @@ class LocalCodingProvider:
         )
         self._configured_alias = configured
         self._allowed_models = frozenset({configured, HARDCODED_MODEL_ALIAS})
+        self._stream_tools_enabled = bool(
+            getattr(settings, "enable_local_coding_stream_tools", False)
+        ) if settings is not None else False
+
+    def _c3_eligibility(self, request: MessagesRequest) -> tuple[bool, str]:
+        """Decide whether a streamed tool-bearing request may take the C3 path.
+
+        Fails closed with a reason. This is the ACGW half of a two-gate check:
+        the ai-gateway's own ``SCOUT_ENABLE_REAL_CODING_TOOLS`` gate is still
+        enforced upstream and can reject after this returns eligible.
+        """
+        if not self._stream_tools_enabled:
+            return False, STREAM_TOOLS_DISABLED_MESSAGE
+        tools = request.tools or []
+        if not tools and not _messages_have_tool_blocks(request):
+            return False, "local_coding streamed tools require a non-empty tools list"
+        rejected = sorted(
+            {t.name for t in tools if t.name not in STREAM_TOOL_ALLOWLIST}
+        )
+        if rejected:
+            return False, (
+                f"local_coding streamed tools outside the allowlist "
+                f"{sorted(STREAM_TOOL_ALLOWLIST)}: {rejected}"
+            )
+        return True, "ok"
 
     def _validate_model(self, model: str) -> None:
         if model not in self._allowed_models:
@@ -107,18 +145,55 @@ class LocalCodingProvider:
                 status_code=400,
             )
 
-        if request.stream and request.tools:
-            raise PreStreamProviderError(
-                "local_coding tool streaming is deferred to Coding Slice C3; "
-                "use non-streaming requests for tools",
-                error_type="invalid_request_error",
-                status_code=400,
-            )
+        if request.stream and (request.tools or _messages_have_tool_blocks(request)):
+            eligible, reason = self._c3_eligibility(request)
+            if not eligible:
+                raise PreStreamProviderError(
+                    reason,
+                    error_type="invalid_request_error",
+                    status_code=400,
+                )
 
         # Validate translation (tool_choice, structured content) early.
         translate_messages_to_coding(request)
 
         return MockPlan(kind="text", text=None, stop_reason="end_turn")
+
+    def _post_coding(self, body: Any) -> Any:
+        """Non-streaming upstream call with Anthropic-shaped error mapping.
+
+        Shared by the non-streaming path and the C3 buffered stream path so both
+        surface identical error semantics.
+        """
+        try:
+            return self._client.post_coding_chat(body)
+        except UpstreamOfflineError as exc:
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=502
+            ) from exc
+        except UpstreamTimeoutError as exc:
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=504
+            ) from exc
+        except UpstreamHttpError as exc:
+            status = exc.status if 400 <= exc.status < 600 else 502
+            if status == 200:
+                status = 502
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=status
+            ) from exc
+        except UpstreamResponseTooLargeError as exc:
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=502
+            ) from exc
+        except UpstreamEmptyAnswerError as exc:
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=502
+            ) from exc
+        except UpstreamProtocolError as exc:
+            raise PreStreamProviderError(
+                exc.message, error_type="api_error", status_code=502
+            ) from exc
 
     def complete(self, request: MessagesRequest, *, scenario: str) -> MessagesResponse:
         self.plan(request, scenario=scenario)
@@ -166,6 +241,52 @@ class LocalCodingProvider:
             model=request.model,
             stop_reason=stop_reason,
             usage=usage,
+        )
+
+    def prepare_stream(
+        self, request: MessagesRequest, *, scenario: str
+    ) -> list[tuple[str, dict[str, Any]]] | None:
+        """Slice C3: buffered local generation encoded as Anthropic SSE.
+
+        Returns ``None`` when the request is not a streamed tool request, so the
+        existing incremental text-stream path is used unchanged.
+
+        Called by ``main.py`` *before* the streaming response is created, so a
+        backend failure here is still a normal typed HTTP error rather than a
+        half-open SSE stream. Because the upstream call completes first, no
+        generation is in flight while events are emitted.
+        """
+        if not request.stream:
+            return None
+        if not (request.tools or _messages_have_tool_blocks(request)):
+            return None
+
+        eligible, reason = self._c3_eligibility(request)
+        if not eligible:
+            raise PreStreamProviderError(
+                reason,
+                error_type="invalid_request_error",
+                status_code=400,
+            )
+
+        # Validates transcript, tool schemas, ordering and continuation limits.
+        body = translate_messages_to_coding(request)
+        # C3 streams the *client* protocol over a buffered backend call: the
+        # upstream request stays non-streaming so the proven typed tool contract
+        # (single validated call, schema-checked input) is reused verbatim.
+        upstream = self._post_coding(body)
+
+        return encode_coding_response(
+            message_id=_new_message_id(),
+            model=request.model,
+            content_blocks=anthropic_content_from_upstream(upstream.content),
+            stop_reason=(
+                upstream.stop_reason
+                if upstream.stop_reason in ("end_turn", "tool_use", "max_tokens")
+                else "end_turn"
+            ),
+            output_tokens=upstream.usage.output_tokens,
+            input_tokens=upstream.usage.input_tokens,
         )
 
     def stream_events(
