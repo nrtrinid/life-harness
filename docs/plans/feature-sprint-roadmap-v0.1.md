@@ -1,6 +1,7 @@
 # Feature Sprint Roadmap v0.1
 
-**Status:** Planning only — no runtime wiring in this doc.
+**Status:** Historical planning context. Future sequencing is superseded by
+[`../feature-sprint-roadmap.md`](../feature-sprint-roadmap.md); no runtime wiring originates in this doc.
 
 **Authority:** Vision and principles live in [`../feature-sprint-architecture-v0.1.md`](../feature-sprint-architecture-v0.1.md). Shipped behavior lives in [`../feature-sprint-orchestrator-v0.1.md`](../feature-sprint-orchestrator-v0.1.md) and slice docs. v2 evolution: [`feature-sprint-v2-living-spec-loop-v0.1.md`](feature-sprint-v2-living-spec-loop-v0.1.md).
 

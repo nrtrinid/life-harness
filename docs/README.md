@@ -23,9 +23,9 @@ Agent quickstart: `npm run agent:preflight`, `npm run agent:map`, `npm run agent
 | Memory Bank | [`memory-bank-v0.1.md`](memory-bank-v0.1.md) |
 | AI workflow map | [`ai-workflows-current.md`](ai-workflows-current.md) |
 | Agent spine inventory / policy resolver, guards, and audit | [`agent-spine-inventory-v0.1.md`](agent-spine-inventory-v0.1.md) |
-| Feature Sprint / builder loop | [`feature-sprint-architecture-v0.1.md`](feature-sprint-architecture-v0.1.md) (authority), [`feature-sprint-orchestrator-v0.1.md`](feature-sprint-orchestrator-v0.1.md), [`feature-sprint-flow-guide-v0.3.md`](feature-sprint-flow-guide-v0.3.md), [`plans/feature-sprint-v2-living-spec-loop-v0.1.md`](plans/feature-sprint-v2-living-spec-loop-v0.1.md), `feature-sprint-*.md` slices |
+| Feature Sprint | [`feature-sprint-vision.md`](feature-sprint-vision.md) (product authority), [`feature-sprint-architecture.md`](feature-sprint-architecture.md) (current/target architecture), [`feature-sprint-roadmap.md`](feature-sprint-roadmap.md) (sequencing), [`feature-sprint-metrics.md`](feature-sprint-metrics.md) (measurement), [`feature-sprint-orchestrator-v0.1.md`](feature-sprint-orchestrator-v0.1.md) (shipped manual flow), `feature-sprint-*.md` slices |
 
-**Feature Sprint status (mid-v2):** Living spec, typed handoffs, proof normalization, spec updates, and next-slice adoption are partially or mostly landed. The next architectural jump is **`currentSlice` + phase machine**, then risk-tier routing and UI consolidation around **Next Handoff**. Codex is optional — not a structural dependency.
+**Feature Sprint status (`f836231`):** Sprint Map authority/adoption, typed execution context, isolated Cursor implementation, proof/verdict evidence, configurable Grok review routing, and safe cleanup are present. Clarified-spec freeze, the deterministic legal-action kernel, autopilot, and parallel write workers are proposed. Providers remain replaceable.
 | Ask Harness | [`ask-harness-v0.1.md`](ask-harness-v0.1.md) |
 | Thread intelligence | [`conversation-thread-intelligence.md`](conversation-thread-intelligence.md) |
 | Raw Lab | [`raw-lab-architecture.md`](raw-lab-architecture.md), [`raw-lab-thread-state.md`](raw-lab-thread-state.md), [`raw-lab-deep.md`](raw-lab-deep.md), [`raw-lab-emergence-review-pack.md`](raw-lab-emergence-review-pack.md), [`raw-lab-benchmark-runner.md`](raw-lab-benchmark-runner.md) |
@@ -45,7 +45,7 @@ Agent quickstart: `npm run agent:preflight`, `npm run agent:map`, `npm run agent
 - Companion / context: [`plans/companion-reflection-engine-v0.1.md`](plans/companion-reflection-engine-v0.1.md), [`plans/context-packet-builder-v0.1.md`](plans/context-packet-builder-v0.1.md)
 - Pattern extraction: [`plans/odysseus-patterns-repo-map-v0.1.md`](plans/odysseus-patterns-repo-map-v0.1.md)
 - Evals / agents: [`plans/local-ai-evals-v0.1.md`](plans/local-ai-evals-v0.1.md), [`plans/agent-instructions-local-ai.md`](plans/agent-instructions-local-ai.md)
-- Feature Sprint roadmap: [`plans/feature-sprint-roadmap-v0.1.md`](plans/feature-sprint-roadmap-v0.1.md)
+- Feature Sprint roadmap: [`feature-sprint-roadmap.md`](feature-sprint-roadmap.md) (authority); [`plans/feature-sprint-roadmap-v0.1.md`](plans/feature-sprint-roadmap-v0.1.md) is historical context
 - Feature Sprint v2 living spec: [`plans/feature-sprint-v2-living-spec-loop-v0.1.md`](plans/feature-sprint-v2-living-spec-loop-v0.1.md)
 - Board usability (dogfood / exec-function loop): [`plans/board-usability-v0.1.md`](plans/board-usability-v0.1.md)
 - Career hub integration (UX-007 / route unification): [`plans/career-hub-integration-v0.2.md`](plans/career-hub-integration-v0.2.md)

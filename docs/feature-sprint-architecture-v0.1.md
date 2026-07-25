@@ -1,6 +1,8 @@
 # Feature Sprint Architecture v0.1
 
-**Authority doc** for the Feature Sprint builder loop — vision, agent roles, gate model, and doc map.
+**Status:** Shipped v0.1/mid-v2 historical reference. Durable product authority now lives in
+[`feature-sprint-vision.md`](feature-sprint-vision.md); current and target technical boundaries live in
+[`feature-sprint-architecture.md`](feature-sprint-architecture.md).
 
 For shipped behavior and data model, see [`feature-sprint-orchestrator-v0.1.md`](feature-sprint-orchestrator-v0.1.md). For v2 living-spec evolution (partially landed), see [`plans/feature-sprint-v2-living-spec-loop-v0.1.md`](plans/feature-sprint-v2-living-spec-loop-v0.1.md). For future upgrades (trust dashboard, parallel lanes, evals), see [`plans/feature-sprint-roadmap-v0.1.md`](plans/feature-sprint-roadmap-v0.1.md).
 

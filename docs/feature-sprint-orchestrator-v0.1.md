@@ -1,6 +1,10 @@
 # Feature Sprint Orchestrator v0.1
 
-For vision, agent roles, gate model, and doc map, see **[`feature-sprint-architecture-v0.1.md`](feature-sprint-architecture-v0.1.md)** (authority doc). For v2 living-spec evolution (partially landed), see [`plans/feature-sprint-v2-living-spec-loop-v0.1.md`](plans/feature-sprint-v2-living-spec-loop-v0.1.md).
+For durable product direction, see [`feature-sprint-vision.md`](feature-sprint-vision.md),
+[`feature-sprint-architecture.md`](feature-sprint-architecture.md), and
+[`feature-sprint-roadmap.md`](feature-sprint-roadmap.md). This file remains the shipped manual-flow
+reference. For older v2 living-spec planning context, see
+[`plans/feature-sprint-v2-living-spec-loop-v0.1.md`](plans/feature-sprint-v2-living-spec-loop-v0.1.md).
 
 ## What this adds
 
