@@ -341,6 +341,38 @@ class OpenVinoBackend:
 
         return self._run_generate(chat_history, config)
 
+    def generate_chat_eval(
+        self,
+        *,
+        system: str,
+        history: list[ConversationTurn],
+        message: str,
+        generation_overrides: dict[str, Any] | None = None,
+        enable_thinking: bool = False,
+    ) -> str:
+        """Evaluation-only generation path (Qwen3-14B thinking-mode bakeoff).
+
+        Not wired into any production endpoint or provider. Identical to
+        ``generate_chat`` except it exposes the official
+        ``ChatHistory.set_extra_context({"enable_thinking": ...})`` template
+        argument for benchmark scripts. Defaults to ``enable_thinking=False``,
+        matching ``generate_chat``'s and ``generate_chat_with_tools``'s fixed
+        production behavior, so no existing caller's output changes.
+        """
+        self.ensure_ready()
+        assert self._pipeline is not None
+        if ov_genai is None:
+            raise ProviderNotReadyError(missing_deps_message())
+
+        config = self.coding_generation_config(generation_overrides)
+        chat_history = ov_genai.ChatHistory()
+        chat_history.set_extra_context({"enable_thinking": enable_thinking})
+        chat_history.append({"role": "system", "content": system})
+        for turn in history:
+            chat_history.append({"role": turn.role.value, "content": turn.content})
+        chat_history.append({"role": "user", "content": message})
+        return self._run_generate(chat_history, config)
+
     def generate_chat_with_tools(
         self,
         *,
