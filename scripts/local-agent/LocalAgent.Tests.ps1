@@ -107,4 +107,111 @@ Describe 'local agent launcher contract' {
             Assert-MockCalled Stop-Process -Times 0 -Exactly -ParameterFilter { $Id -eq 9001 }
         }
     }
+
+    # C4A: bounded extended turn budget (default 4, range 1-12).
+    foreach ($n in 1, 4, 5, 8, 12) {
+        It "accepts MaxTurns $n and forwards the exact value to --max-turns" {
+            $args = Get-LocalAgentClaudeArguments -Task 'read' -MaxTurns $n
+            $args[[Array]::IndexOf($args, '--max-turns') + 1] | Should Be ([string]$n)
+        }
+    }
+
+    foreach ($n in 0, -1, 13) {
+        It "rejects MaxTurns $n" {
+            { Get-LocalAgentClaudeArguments -Task 'read' -MaxTurns $n } | Should Throw
+        }
+    }
+
+    It 'default invocation remains backward compatible with no -MaxTurns supplied' {
+        $args = Get-LocalAgentClaudeArguments -Task 'read'
+        $args[[Array]::IndexOf($args, '--max-turns') + 1] | Should Be '4'
+        ($args -contains 'Read,Edit') | Should Be $true
+    }
+
+    It 'the PowerShell wrapper declares the same 1-12 MaxTurns range' {
+        $cmd = Get-Command (Join-Path $PSScriptRoot '..\run-local-agent.ps1')
+        $validateRange = $cmd.Parameters['MaxTurns'].Attributes |
+            Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+        $validateRange.MinRange | Should Be 1
+        $validateRange.MaxRange | Should Be 12
+    }
+
+    It 'the Invoke-LocalAgent entry point declares the same 1-12 MaxTurns range' {
+        $cmd = Get-Command Invoke-LocalAgent -Module LocalAgent
+        $validateRange = $cmd.Parameters['MaxTurns'].Attributes |
+            Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+        $validateRange.MinRange | Should Be 1
+        $validateRange.MaxRange | Should Be 12
+    }
+
+    It 'the CMD entry point forwards all arguments, including MaxTurns, to the PowerShell wrapper' {
+        $cmdContent = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\..\local-agent.cmd')
+        $cmdContent | Should Match '%\*'
+        $cmdContent | Should Match 'run-local-agent\.ps1'
+    }
+
+    It 'keeps the one-tool-call-per-turn and deliberate-turn-budget instructions in the system prompt' {
+        $args = Get-LocalAgentClaudeArguments -Task 'read'
+        $prompt = $args[[Array]::IndexOf($args, '--system-prompt') + 1]
+        $prompt | Should Not Match "[`r`n]"
+        $prompt | Should Match 'Emit exactly one tool call per assistant turn'
+        $prompt | Should Match 'Never batch, parallelize, or combine multiple tool calls'
+        $prompt | Should Match 'Use the available turn budget deliberately'
+        $prompt | Should Match 'Do not repeat an unchanged failed action'
+    }
+
+    It 'does not introduce dangerous permission flags at an extended turn budget' {
+        $args = Get-LocalAgentClaudeArguments -Task 'edit' -MaxTurns 12
+        ($args -contains '--dangerously-skip-permissions') | Should Be $false
+        ($args -contains '--allow-dangerously-skip-permissions') | Should Be $false
+        ($args -contains 'bypassPermissions') | Should Be $false
+    }
+
+    It 'still forbids Bash, Write, Glob, Grep, and web tools at an extended turn budget' {
+        $args = Get-LocalAgentClaudeArguments -Task 'edit' -MaxTurns 12
+        ($args -contains 'Read,Edit') | Should Be $true
+        ($args -contains 'Bash,Write,Glob,Grep,WebFetch,WebSearch') | Should Be $true
+        $args -join ' ' | Should Not Match 'git commit|git push|deploy'
+    }
+
+    It 'bounds the child session to a finite timeout scaled by the selected MaxTurns' {
+        $psm1 = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'LocalAgent.psm1')
+        $psm1 | Should Match 'ChildSecondsPerTurn'
+        $psm1 | Should Match 'WaitForExit'
+        $psm1 | Should Match 'exceeded the bounded child-process timeout'
+    }
+
+    It 'reads the process Handle before WaitForExit so ExitCode is reliably populated' {
+        # Regression coverage: Start-Process -PassThru without -Wait, followed by a
+        # manual WaitForExit(), silently returns an empty ExitCode unless .Handle is
+        # touched first while the process is still running (a real .NET/PowerShell
+        # process-handle-rights quirk, confirmed via direct reproduction). -Wait
+        # does this internally; the manual timeout path added in this slice must do
+        # it explicitly.
+        $psm1 = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'LocalAgent.psm1')
+        $handleLine = ($psm1 -split "`n" | Select-String -Pattern '\$claudeProcess\.Handle').LineNumber
+        $waitLine = ($psm1 -split "`n" | Select-String -Pattern 'WaitForExit\(\$childTimeoutSeconds').LineNumber
+        $handleLine | Should Not Be $null
+        $waitLine | Should Not Be $null
+        $handleLine | Should BeLessThan $waitLine
+    }
+
+    It 'cleans up launcher-owned processes even when the child fails after budget exhaustion' {
+        # Invoke-LocalAgent's cleanup runs in an unconditional finally block, so
+        # Stop-OwnedProcess is invoked identically whether the child failed via
+        # Claude Code's own turn-exhaustion exit code or via the new bounded
+        # child-process timeout added in this slice; this exercises that shared
+        # cleanup path directly, as the max-turns/timeout failure itself is a
+        # thrown/exit-code condition already covered by the range and timeout
+        # tests above.
+        InModuleScope LocalAgent {
+            $owned = [pscustomobject]@{ Id = 4242; HasExited = $false }
+            Mock Stop-Process {}
+            Mock Write-Warning {}
+            Add-Member -InputObject $owned -MemberType ScriptMethod -Name Refresh -Value {}
+            Add-Member -InputObject $owned -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $true }
+            Stop-OwnedProcess -Process $owned
+            Assert-MockCalled Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -eq 4242 }
+        }
+    }
 }

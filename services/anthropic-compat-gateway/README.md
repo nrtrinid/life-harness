@@ -313,6 +313,21 @@ machine policy) is:
 .\local-agent.cmd -WorkingDirectory "C:\path\to\worktree" -Task "Read this exact file and make this exact bounded change."
 ```
 
+Larger bounded task with an extended turn budget (`-MaxTurns` accepts 1-12;
+the default remains 4 so existing behavior does not silently become more
+autonomous):
+
+```powershell
+.\scripts\run-local-agent.ps1 `
+  -WorkingDirectory "C:\path\to\worktree" `
+  -Task "Allowed files: C:\exact\a.ps1, C:\exact\b.ps1. Make the described bounded multi-file change." `
+  -MaxTurns 12
+```
+
+```powershell
+.\local-agent.cmd -WorkingDirectory "C:\path\to\worktree" -Task "A single-line bounded task." -MaxTurns 12
+```
+
 Review afterward:
 
 ```powershell
@@ -321,11 +336,15 @@ git diff --check
 git diff
 ```
 
-The launcher exposes only Read/Edit (Read alone with `-ReadOnly`), permits at
-most four turns, binds both gateways to `127.0.0.1`, and enables no cloud
-fallback. It does not run tests, commit, push, or deploy. It refuses dirty
-gateway service sources and occupied ports rather than terminating or attaching
-to processes it did not create.
+The launcher exposes only Read/Edit (Read alone with `-ReadOnly`), permits
+between 1 and 12 turns (default 4), binds both gateways to `127.0.0.1`, and
+enables no cloud fallback. It does not run tests, commit, push, or deploy. It
+refuses dirty gateway service sources and occupied ports rather than
+terminating or attaching
+to processes it did not create. The Claude Code child session is bounded to
+5 minutes per selected turn (up to 60 minutes at `-MaxTurns 12`); exceeding it
+stops the exact child process and fails the run rather than waiting
+indefinitely.
 
 ## Claude Code smoke status
 

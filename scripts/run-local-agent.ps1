@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$WorkingDirectory,
     [Parameter(Mandatory)][string]$Task,
-    [ValidateRange(1, 4)][int]$MaxTurns = 4,
+    [ValidateRange(1, 12)][int]$MaxTurns = 4,
     [switch]$KeepServicesRunning,
     [switch]$ReadOnly
 )
