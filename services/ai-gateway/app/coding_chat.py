@@ -224,6 +224,7 @@ def _run_real_tool_turn(
     *,
     backend: Any,
     overrides: dict[str, Any],
+    settings: Settings,
 ) -> CodingChatResponse:
     """One bounded model turn with the native tool template (Slice C2, gated).
 
@@ -235,10 +236,29 @@ def _run_real_tool_turn(
     from app import coding_real_tools as rt
 
     assert request.tools is not None
-    exhausted = rt.turns_exhausted(request.messages)
+    # C4B: the effective tool-turn budget is per-service-process configuration
+    # (Settings.coding_max_tool_turns, validated at startup to [1, 12]), not a
+    # hardcoded constant. getattr keeps this safe for any Settings built
+    # without the field (matches the existing enable_real_coding_tools
+    # pattern), falling back to the original four-turn default.
+    configured_limit = getattr(
+        settings, "coding_max_tool_turns", rt.MAX_REAL_TOOL_CONTINUATION_TURNS
+    )
+    exhausted = rt.turns_exhausted(request.messages, limit=configured_limit)
+    edit_exhausted = rt.edit_cap_exhausted(request.messages)
     rounds = rt.completed_tool_rounds(request.messages)
 
-    tool_specs = [] if exhausted else rt.build_tool_specs(request.tools)
+    if exhausted:
+        tool_specs = []
+    elif edit_exhausted:
+        # The overall turn budget still has room, but no further writes are
+        # allowed: keep offering Read (and any other non-Edit tool) so the
+        # model can still verify its prior work, just not request another Edit.
+        tool_specs = rt.build_tool_specs(
+            [t for t in request.tools if t.name != "Edit"]
+        )
+    else:
+        tool_specs = rt.build_tool_specs(request.tools)
     system = rt.build_tool_mode_system(
         build_coding_system(request), tools_exhausted=exhausted
     )
@@ -265,7 +285,30 @@ def _run_real_tool_turn(
         )
         raise ProviderInputError(
             "tool turn budget exhausted "
-            f"({rt.MAX_REAL_TOOL_CONTINUATION_TURNS}); model must answer directly"
+            f"({configured_limit}); model must answer directly"
+        )
+
+    if (
+        isinstance(parsed, rt.ParsedToolCall)
+        and parsed.name == "Edit"
+        and edit_exhausted
+    ):
+        # Distinct from the turn-budget error above: this is the fixed,
+        # non-configurable Edit cap (C4B), not the overall tool-turn budget.
+        # The candidate Edit is rejected here -- never executed, never
+        # returned to the client -- while any already-accepted results in the
+        # transcript are untouched.
+        rt.log_tool_turn(
+            tool_count=len(request.tools),
+            message_count=len(request.messages),
+            rounds=rounds,
+            outcome="rejected_edit_cap_exhausted",
+            tool_name=parsed.name,
+        )
+        raise ProviderInputError(
+            "Edit tool-call limit exhausted "
+            f"({rt.MAX_REAL_TOOL_EDIT_CALLS}); no further Edit calls are "
+            "permitted for this task"
         )
 
     schemas = {
@@ -371,7 +414,9 @@ def coding_chat_with_backend(
         if not eligible:
             logger.info("coding_real_tools_rejected reason=%s", reason)
             raise ProviderNotReadyError(OPENVINO_TOOLS_NOT_READY)
-        return _run_real_tool_turn(request, backend=backend, overrides=overrides)
+        return _run_real_tool_turn(
+            request, backend=backend, overrides=overrides, settings=resolved
+        )
 
     system, history, message = build_coding_history(request)
 

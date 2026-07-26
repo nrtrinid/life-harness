@@ -18,7 +18,12 @@ from app.upstream.coding_client import (
 UPSTREAM_MODEL_ALIAS = "coding_fast"
 
 MAX_TOOL_RESULT_CONTENT_BYTES = 64 * 1024
-MAX_TOOL_ROUNDS_IN_REQUEST = 8
+# C4B: raised from 8 to 12 in lockstep with the ai-gateway coding provider's
+# own configurable tool-turn budget ceiling (services/ai-gateway/app/
+# coding_real_tools.py MAX_CONFIGURABLE_TOOL_TURNS). ACGW validates the
+# transcript before ai-gateway is ever reached, so leaving this at 8 would
+# silently cap any upstream provider configuration above 8.
+MAX_TOOL_ROUNDS_IN_REQUEST = 12
 MAX_ASSISTANT_TOOL_CALLS_PER_TURN = 1
 
 

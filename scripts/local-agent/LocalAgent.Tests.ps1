@@ -214,4 +214,72 @@ Describe 'local agent launcher contract' {
             Assert-MockCalled Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -eq 4242 }
         }
     }
+
+    # C4B: launcher-to-provider tool-turn budget propagation.
+    foreach ($n in 1, 4, 8, 12) {
+        It "propagates -MaxTurns $n to SCOUT_CODING_MAX_TOOL_TURNS for ai-gateway" {
+            # Set-StrictMode -Version Latest (top of LocalAgent.psm1) breaks
+            # ordinary lexical closure capture of the outer foreach variable
+            # across the InModuleScope boundary ("variable cannot be
+            # retrieved because it has not been set"); an explicitly assigned
+            # global variable is read fine under strict mode.
+            $global:c4bTestMaxTurns = $n
+            InModuleScope LocalAgent {
+                $script:capturedEnv = $null
+                # Pester 3.4.0 mocks persist across It blocks within the same
+                # Describe; an earlier test mocks Test-Path { $false }, which
+                # would otherwise leak in here and fail the working-directory
+                # check before Start-LocalProcess is ever reached.
+                Mock Test-Path { $true }
+                Mock Assert-ServiceSourcesClean {}
+                Mock Assert-PortAvailable {}
+                # Avoid real Get-NetTCPConnection polling in cleanup (up to
+                # 15s per port) -- the mapping under test is proven well
+                # before cleanup runs.
+                Mock Wait-PortReleased { $true }
+                Mock Find-ServiceRuntime {
+                    param($RepositoryRoot, $ServiceRelativePath, $RequiredAssetRelativePath)
+                    [pscustomobject]@{
+                        RepositoryRoot = $RepositoryRoot
+                        ServiceRoot    = (Join-Path $RepositoryRoot $ServiceRelativePath)
+                        Python         = 'fake-python.exe'
+                        Asset          = 'fake-asset'
+                    }
+                }
+                Mock Find-ClaudeExecutable { 'fake-claude.exe' }
+                Mock Start-LocalProcess {
+                    param($FilePath, $ArgumentList, $WorkingDirectory, $Environment, $StdoutPath, $StderrPath)
+                    if ($Environment.ContainsKey('SCOUT_CODING_MAX_TOOL_TURNS')) {
+                        $script:capturedEnv = $Environment
+                    }
+                    # Abort right after the ai-gateway launch is attempted; no
+                    # real health check, ACGW start, or Claude invocation is
+                    # needed to prove the environment mapping.
+                    throw 'stop after capturing the ai-gateway environment'
+                }
+                try {
+                    # $TestDrive is not reliably visible inside InModuleScope
+                    # (it changes execution to the target module's scope), so
+                    # a real, always-present directory is used instead; this
+                    # test never touches its contents.
+                    Invoke-LocalAgent -WorkingDirectory $env:TEMP -Task 'read' -MaxTurns $global:c4bTestMaxTurns
+                } catch {}
+                $capturedEnv | Should Not Be $null
+                $capturedEnv['SCOUT_CODING_MAX_TOOL_TURNS'] | Should Be ([string]$global:c4bTestMaxTurns)
+            }
+        }
+    }
+
+    It 'does not set SCOUT_CODING_MAX_TOOL_TURNS on ACGW (ai-gateway only)' {
+        $psm1 = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'LocalAgent.psm1')
+        # Locate the ACGW Start-LocalProcess block specifically and confirm the
+        # ai-gateway-only setting is not duplicated onto it: ACGW has no
+        # SCOUT_CODING_MAX_TOOL_TURNS in its own settings contract.
+        $acgwBlockStart = $psm1.IndexOf('ACGW_PROVIDER')
+        $acgwBlockEnd = $psm1.IndexOf('-StdoutPath', $acgwBlockStart)
+        $acgwBlockStart | Should BeGreaterThan 0
+        $acgwBlockEnd | Should BeGreaterThan $acgwBlockStart
+        $acgwBlock = $psm1.Substring($acgwBlockStart, $acgwBlockEnd - $acgwBlockStart)
+        $acgwBlock | Should Not Match 'SCOUT_CODING_MAX_TOOL_TURNS'
+    }
 }

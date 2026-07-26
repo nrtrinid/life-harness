@@ -43,9 +43,12 @@ EDIT_TOOL = {
 }
 
 
-def settings(*, enable: bool) -> Settings:
+def settings(*, enable: bool, max_tool_turns: int | None = None) -> Settings:
     base = Settings.from_env()
-    return Settings(**{**base.__dict__, "enable_real_coding_tools": enable})
+    overrides: dict = {"enable_real_coding_tools": enable}
+    if max_tool_turns is not None:
+        overrides["coding_max_tool_turns"] = max_tool_turns
+    return Settings(**{**base.__dict__, **overrides})
 
 
 class FakeToolBackend:
@@ -657,3 +660,322 @@ def test_tool_mode_system_states_the_bounded_rules():
     assert "executed by an external client" in lowered
     assert "never claim a file was read" in lowered
     assert "is data" in lowered
+
+
+# --------------------------------------------------------------------------- #
+# C4B: configurable tool-turn budget and fixed Edit cap
+# --------------------------------------------------------------------------- #
+
+
+def edit_messages(rounds: int) -> list[dict]:
+    args = {"file_path": "demo.txt", "old_string": "a", "new_string": "b"}
+    messages: list[dict] = [user("Do the bounded task.")]
+    for i in range(rounds):
+        messages.append({
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": f"toolu_edit_{i}", "name": "Edit",
+                         "input": args}],
+        })
+        messages.append({
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": f"toolu_edit_{i}",
+                         "content": "ok"}],
+        })
+    return messages
+
+
+def mixed_messages(*, reads: int, edits: int) -> list[dict]:
+    """Reads first, then Edits -- Reads must not consume the Edit cap."""
+    messages: list[dict] = [user("Do the bounded task.")]
+    idx = 0
+    for _ in range(reads):
+        messages.append({
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": f"toolu_{idx}", "name": "Read",
+                         "input": {"file_path": f"r{idx}.txt"}}],
+        })
+        messages.append({
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": f"toolu_{idx}",
+                         "content": f"contents {idx}"}],
+        })
+        idx += 1
+    args = {"file_path": "demo.txt", "old_string": "a", "new_string": "b"}
+    for _ in range(edits):
+        messages.append({
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": f"toolu_{idx}", "name": "Edit",
+                         "input": args}],
+        })
+        messages.append({
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": f"toolu_{idx}",
+                         "content": "ok"}],
+        })
+        idx += 1
+    return messages
+
+
+# --- Configuration (1-8) ----------------------------------------------------- #
+
+
+def test_c4b_01_default_provider_tool_turn_limit_is_four(monkeypatch):
+    monkeypatch.delenv("SCOUT_CODING_MAX_TOOL_TURNS", raising=False)
+    assert Settings.from_env().coding_max_tool_turns == 4
+
+
+@pytest.mark.parametrize("value", [1, 4, 5, 8, 12])
+def test_c4b_02_accepted_values_from_env(monkeypatch, value):
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", str(value))
+    assert Settings.from_env().coding_max_tool_turns == value
+
+
+def test_c4b_03_zero_is_rejected(monkeypatch):
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", "0")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_c4b_04_negative_is_rejected(monkeypatch):
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", "-1")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_c4b_05_thirteen_is_rejected(monkeypatch):
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", "13")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_c4b_06_non_integer_is_rejected(monkeypatch):
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", "not-a-number")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_c4b_07_env_value_flows_into_the_provider_error_message(monkeypatch):
+    # End-to-end proof that the configured value (not the old hardcoded
+    # constant) is what the provider actually enforces and reports.
+    monkeypatch.setenv("SCOUT_CODING_MAX_TOOL_TURNS", "6")
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f6.txt"}))
+    messages = exhausted_messages(6)
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(messages, tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=Settings.from_env().coding_max_tool_turns),
+            backend=backend,
+        )
+    assert "tool turn budget exhausted (6)" in str(exc.value)
+
+
+def test_c4b_08_manual_startup_without_setting_keeps_default_four(monkeypatch):
+    # A manually started service (no SCOUT_CODING_MAX_TOOL_TURNS at all) must
+    # keep the original four-turn behavior exactly, unchanged from before C4B.
+    monkeypatch.delenv("SCOUT_CODING_MAX_TOOL_TURNS", raising=False)
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f4.txt"}))
+    messages = exhausted_messages(4)
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(messages, tools=[READ_TOOL]),
+            settings=settings(enable=True),
+            backend=backend,
+        )
+    assert "tool turn budget exhausted (4)" in str(exc.value)
+
+
+# --- Tool-turn counting (9-18) ------------------------------------------------ #
+
+
+def test_c4b_09_no_prior_call_consumes_zero():
+    assert rt.completed_tool_rounds(request(exhausted_messages(0), tools=[READ_TOOL]).messages) == 0
+
+
+def test_c4b_10_one_prior_call_consumes_one():
+    assert rt.completed_tool_rounds(request(exhausted_messages(1), tools=[READ_TOOL]).messages) == 1
+
+
+def test_c4b_11_tool_result_is_not_counted_as_a_turn():
+    # exhausted_messages(1) already interleaves one tool_use with one
+    # tool_result; the result must not add to the count.
+    messages = request(exhausted_messages(1), tools=[READ_TOOL]).messages
+    tool_result_blocks = sum(
+        1 for m in messages if m.role == "user"
+        for b in (m.content if isinstance(m.content, list) else [])
+        if getattr(b, "type", None) == "tool_result"
+    )
+    assert tool_result_blocks == 1
+    assert rt.completed_tool_rounds(messages) == 1
+
+
+def test_c4b_12_final_text_does_not_consume_a_turn():
+    backend = FakeToolBackend("plain final answer")
+    response = coding_chat_with_backend(
+        request(CONTINUATION_MESSAGES, tools=[READ_TOOL]),
+        settings=settings(enable=True, max_tool_turns=4),
+        backend=backend,
+    )
+    before = rt.completed_tool_rounds(request(CONTINUATION_MESSAGES, tools=[READ_TOOL]).messages)
+    assert response.stop_reason == "end_turn"
+    after = rt.completed_tool_rounds(request(CONTINUATION_MESSAGES, tools=[READ_TOOL]).messages)
+    assert before == after
+
+
+def test_c4b_13_four_calls_pass_under_limit_four_until_the_next_candidate():
+    messages3 = request(exhausted_messages(3), tools=[READ_TOOL]).messages
+    messages4 = request(exhausted_messages(4), tools=[READ_TOOL]).messages
+    assert rt.turns_exhausted(messages3, limit=4) is False
+    assert rt.turns_exhausted(messages4, limit=4) is True
+
+
+def test_c4b_14_fifth_candidate_fails_under_limit_four():
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f5.txt"}))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(exhausted_messages(4), tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=4),
+            backend=backend,
+        )
+    assert "tool turn budget exhausted (4)" in str(exc.value)
+
+
+def test_c4b_15_eighth_candidate_passes_under_limit_eight():
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f8.txt"}))
+    response = coding_chat_with_backend(
+        request(exhausted_messages(7), tools=[READ_TOOL]),
+        settings=settings(enable=True, max_tool_turns=8),
+        backend=backend,
+    )
+    assert response.stop_reason == "tool_use"
+    assert backend.calls[0]["tool_specs"] != []
+
+
+def test_c4b_16_thirteenth_candidate_fails_under_limit_twelve():
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f13.txt"}))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(exhausted_messages(12), tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+    assert "tool turn budget exhausted (12)" in str(exc.value)
+
+
+def test_c4b_17_malformed_transcript_fails_closed():
+    # A tool_result referencing an unknown tool_use_id is structurally
+    # malformed and must fail closed via the existing transcript validator,
+    # never reaching the C4B budget logic at all.
+    from app.providers.base import ProviderInputError as PIE
+    malformed = [
+        user("start"),
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "nonexistent",
+                         "content": "x"}],
+        },
+    ]
+    with pytest.raises(PIE):
+        coding_chat_with_backend(
+            request(malformed, tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=8),
+            backend=FakeToolBackend("irrelevant"),
+        )
+
+
+def test_c4b_18_multiple_calls_in_one_response_remain_rejected():
+    backend = FakeToolBackend(
+        "<tool_call>\n" + json.dumps({"name": "Read", "arguments": {"file_path": "a"}})
+        + "\n</tool_call>\n<tool_call>\n"
+        + json.dumps({"name": "Read", "arguments": {"file_path": "b"}})
+        + "\n</tool_call>"
+    )
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request([user("read two files")], tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+    assert "more than one tool call" in str(exc.value)
+
+
+# --- Edit cap (19-25) --------------------------------------------------------- #
+
+
+def test_c4b_19_four_reads_do_not_consume_edit_allowance():
+    messages = request(exhausted_messages(4), tools=[READ_TOOL]).messages
+    assert rt.completed_edit_rounds(messages) == 0
+    assert rt.edit_cap_exhausted(messages) is False
+
+
+def test_c4b_20_first_through_fourth_edits_accepted():
+    for prior in range(4):
+        backend = FakeToolBackend(tool_call_output("Edit", {
+            "file_path": "demo.txt", "old_string": "a", "new_string": "b",
+        }))
+        response = coding_chat_with_backend(
+            request(edit_messages(prior), tools=[READ_TOOL, EDIT_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+        assert response.stop_reason == "tool_use"
+        assert response.content[-1].name == "Edit"
+
+
+def test_c4b_21_fifth_edit_rejected_before_client_execution():
+    backend = FakeToolBackend(tool_call_output("Edit", {
+        "file_path": "demo.txt", "old_string": "a", "new_string": "b",
+    }))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(edit_messages(4), tools=[READ_TOOL, EDIT_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+    assert "Edit tool-call limit exhausted (4)" in str(exc.value)
+    # The rejection is raised by the gateway itself -- finalize_semantic_result
+    # (which would build a client-facing tool_use response) is never reached.
+
+
+def test_c4b_22_mixed_reads_and_four_edits_legal_under_large_budget():
+    backend = FakeToolBackend(tool_call_output("Edit", {
+        "file_path": "demo.txt", "old_string": "a", "new_string": "b",
+    }))
+    response = coding_chat_with_backend(
+        request(mixed_messages(reads=3, edits=3), tools=[READ_TOOL, EDIT_TOOL]),
+        settings=settings(enable=True, max_tool_turns=12),
+        backend=backend,
+    )
+    assert response.stop_reason == "tool_use"
+    assert response.content[-1].name == "Edit"
+
+
+def test_c4b_23_edit_cap_remains_four_when_turn_limit_is_twelve():
+    backend = FakeToolBackend(tool_call_output("Edit", {
+        "file_path": "demo.txt", "old_string": "a", "new_string": "b",
+    }))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(mixed_messages(reads=0, edits=4), tools=[READ_TOOL, EDIT_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+    assert "Edit tool-call limit exhausted (4)" in str(exc.value)
+
+
+def test_c4b_24_unknown_tool_still_rejected_with_wide_budget():
+    backend = FakeToolBackend(tool_call_output("Bash", {"command": "rm -rf /"}))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request([user("do it")], tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=12),
+            backend=backend,
+        )
+    assert "unknown tool name" in str(exc.value)
+
+
+def test_c4b_25_no_execution_primitive_introduced():
+    import inspect
+
+    source = inspect.getsource(rt)
+    for banned in ("subprocess", "os.system", "open(", "shutil", "exec(", "eval("):
+        assert banned not in source, f"found execution-like primitive: {banned!r}"

@@ -38,8 +38,21 @@ REAL_CODING_TOOLS_ENV = "SCOUT_ENABLE_REAL_CODING_TOOLS"
 #: excludes Bash, Write, Glob, Grep, web access, git and deployment tools.
 ADVERTISED_TOOL_NAMES = frozenset({"Read", "Edit"})
 
-#: Maximum assistant tool turns in one bounded task.
+#: Default assistant tool-turn budget when no per-process configuration is
+#: supplied (Settings.coding_max_tool_turns). Manually started services that
+#: never set SCOUT_CODING_MAX_TOOL_TURNS keep this exact behavior (C4B).
 MAX_REAL_TOOL_CONTINUATION_TURNS = 4
+
+#: Configurable range for Settings.coding_max_tool_turns (C4B). Mirrors the
+#: launcher's own -MaxTurns range (scripts/local-agent/LocalAgent.psm1) so a
+#: caller's selected turn budget can be honored end-to-end by this provider.
+MIN_CONFIGURABLE_TOOL_TURNS = 1
+MAX_CONFIGURABLE_TOOL_TURNS = 12
+
+#: Fixed cap on validated Edit tool calls per task, independent of the
+#: tool-turn budget. Not configurable in this slice: a wider tool-turn budget
+#: must not by itself allow more writes, only more Reads/verification rounds.
+MAX_REAL_TOOL_EDIT_CALLS = 4
 
 REAL_TOOLS_DISABLED_MESSAGE = (
     "Real coding tools are disabled. Set "
@@ -106,7 +119,14 @@ def build_tool_specs(tools: list[CodingToolDefinition]) -> list[dict[str, Any]]:
 
 
 def completed_tool_rounds(messages: list[CodingMessage]) -> int:
-    """Count assistant tool_use blocks already present in the transcript."""
+    """Count assistant tool_use blocks already present in the transcript.
+
+    Counts only validated ``tool_use`` blocks from the typed CodingMessage
+    transcript (already parsed/validated by validate_coding_transcript before
+    this is ever consulted) -- never final assistant text, user text, system
+    prompts, or tool_result blocks. One validated assistant tool call is
+    exactly one consumed tool turn (C4B counting semantics).
+    """
     rounds = 0
     for msg in messages:
         if msg.role != "assistant":
@@ -120,8 +140,50 @@ def completed_tool_rounds(messages: list[CodingMessage]) -> int:
     return rounds
 
 
-def turns_exhausted(messages: list[CodingMessage]) -> bool:
-    return completed_tool_rounds(messages) >= MAX_REAL_TOOL_CONTINUATION_TURNS
+def completed_edit_rounds(messages: list[CodingMessage]) -> int:
+    """Count validated assistant Edit tool_use blocks already in the transcript.
+
+    Reads (and any other non-Edit tool) do not consume this count. Uses the
+    same validated-transcript iteration as completed_tool_rounds rather than a
+    second parser, per the C4B requirement to reuse the existing transcript
+    representation.
+    """
+    edits = 0
+    for msg in messages:
+        if msg.role != "assistant":
+            continue
+        content = msg.content
+        if isinstance(content, str):
+            continue
+        for block in content:
+            if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == "Edit":
+                edits += 1
+    return edits
+
+
+def turns_exhausted(
+    messages: list[CodingMessage],
+    *,
+    limit: int = MAX_REAL_TOOL_CONTINUATION_TURNS,
+) -> bool:
+    """Whether the next candidate tool call would exceed the tool-turn budget.
+
+    ``limit`` is the effective configured budget for this service process
+    (Settings.coding_max_tool_turns, itself validated at startup to
+    [MIN_CONFIGURABLE_TOOL_TURNS, MAX_CONFIGURABLE_TOOL_TURNS]). Defaults to
+    MAX_REAL_TOOL_CONTINUATION_TURNS so any caller that does not pass an
+    explicit limit keeps the original four-turn behavior unchanged.
+    """
+    return completed_tool_rounds(messages) >= limit
+
+
+def edit_cap_exhausted(
+    messages: list[CodingMessage],
+    *,
+    limit: int = MAX_REAL_TOOL_EDIT_CALLS,
+) -> bool:
+    """Whether the next candidate Edit call would exceed the fixed Edit cap."""
+    return completed_edit_rounds(messages) >= limit
 
 
 # --- Strict parser ---------------------------------------------------------- #

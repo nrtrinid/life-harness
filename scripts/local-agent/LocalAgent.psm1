@@ -358,6 +358,12 @@ function Invoke-LocalAgent {
                 SCOUT_HOST = '127.0.0.1'
                 SCOUT_PORT = '8111'
                 SCOUT_ENABLE_REAL_CODING_TOOLS = '1'
+                # C4B: propagate the launcher's own selected -MaxTurns value
+                # to the real coding provider's tool-turn budget, so a wider
+                # launcher budget is actually usable end-to-end instead of
+                # being silently capped by the provider's separate four-turn
+                # default (see services/ai-gateway/app/coding_real_tools.py).
+                SCOUT_CODING_MAX_TOOL_TURNS = [string]$MaxTurns
                 # Find-ServiceRuntime may borrow a Python interpreter from a
                 # different worktree when this repository root has no installed
                 # venv of its own. That donor venv's editable install of `app`

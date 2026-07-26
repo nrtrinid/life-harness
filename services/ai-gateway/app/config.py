@@ -74,6 +74,27 @@ def _parse_warm_slots(raw: str | None) -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
+def _parse_coding_max_tool_turns(raw: str | None, *, default: int) -> int:
+    # C4B: absent -> default (4); otherwise must be an integer in [1, 12].
+    # Raises ValueError so an invalid setting fails ai-gateway startup loudly,
+    # matching how every other malformed SCOUT_* int setting in this module
+    # already behaves (int() raising on a bad string).
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"SCOUT_CODING_MAX_TOOL_TURNS must be an integer, got {raw!r}"
+        ) from exc
+    if not (1 <= value <= 12):
+        raise ValueError(
+            "SCOUT_CODING_MAX_TOOL_TURNS must be between 1 and 12, "
+            f"got {value}"
+        )
+    return value
+
+
 
 
 
@@ -154,6 +175,12 @@ class Settings:
     # Slice C2 real model-facing tool contract. Defaults OFF so any Settings
     # constructed without it keeps the C1 rejection.
     enable_real_coding_tools: bool = False
+
+    # C4B: per-service-process tool-turn budget for the real coding tool
+    # contract. Defaults to 4 so any Settings constructed without it (e.g. a
+    # manually started service that never sets SCOUT_CODING_MAX_TOOL_TURNS)
+    # keeps the original four-turn behavior exactly.
+    coding_max_tool_turns: int = 4
 
     @classmethod
 
@@ -281,6 +308,12 @@ class Settings:
             # Slice C2 real model-facing tool contract — default OFF.
             enable_real_coding_tools=_env_flag(
                 "SCOUT_ENABLE_REAL_CODING_TOOLS", False
+            ),
+
+            # C4B: per-process tool-turn budget for the real coding tool
+            # contract — default 4, validated range [1, 12].
+            coding_max_tool_turns=_parse_coding_max_tool_turns(
+                os.getenv("SCOUT_CODING_MAX_TOOL_TURNS"), default=4
             ),
 
         )
