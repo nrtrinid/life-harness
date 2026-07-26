@@ -438,10 +438,16 @@ function Invoke-LocalAgent {
         # errors under the caller's $ErrorActionPreference = 'Stop'.
         $previousEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        & git -C $WorkingDirectory status --short 2>$null
+        $statusOutput = & git -C $WorkingDirectory status --short 2>$null
+        Write-Host '=== git status --short output ==='
+        Write-Host $statusOutput
+
         Write-Host '=== git diff --check ==='
-        & git -C $WorkingDirectory diff --check 2>$null
+        $diffCheckOutput = & git -C $WorkingDirectory diff --check 2>$null
+        Write-Host '=== git diff --check output ==='
+        Write-Host $diffCheckOutput
         $ErrorActionPreference = $previousEap
+
         if ($LASTEXITCODE -ne 0) {
             Write-Warning 'git diff --check reported errors.'
         }
