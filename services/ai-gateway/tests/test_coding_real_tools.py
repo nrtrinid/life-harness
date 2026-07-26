@@ -850,6 +850,21 @@ def test_c4b_15_eighth_candidate_passes_under_limit_eight():
     assert backend.calls[0]["tool_specs"] != []
 
 
+def test_c4b_15b_ninth_candidate_fails_under_limit_eight():
+    # Direct, deterministic companion to the real six-Read/-MaxTurns 8 A770
+    # smoke: proves the provider itself (not just Claude Code's own
+    # --max-turns) rejects a candidate call once its configured limit of
+    # eight is reached, with the configured limit reported in the message.
+    backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f9.txt"}))
+    with pytest.raises(ProviderInputError) as exc:
+        coding_chat_with_backend(
+            request(exhausted_messages(8), tools=[READ_TOOL]),
+            settings=settings(enable=True, max_tool_turns=8),
+            backend=backend,
+        )
+    assert "tool turn budget exhausted (8)" in str(exc.value)
+
+
 def test_c4b_16_thirteenth_candidate_fails_under_limit_twelve():
     backend = FakeToolBackend(tool_call_output("Read", {"file_path": "f13.txt"}))
     with pytest.raises(ProviderInputError) as exc:
