@@ -285,6 +285,48 @@ python scripts/smoke_local_fake.py
 python scripts/smoke_local_coding_fake.py
 ```
 
+## One-command bounded local agent
+
+From the repository root, the launcher starts both loopback gateways, runs one
+bounded Claude Code task against local Qwen3-8B on the A770, prints the result
+and git checks, then stops only the processes it created:
+
+```powershell
+.\scripts\run-local-agent.ps1 `
+  -ReadOnly `
+  -WorkingDirectory "C:\path\to\worktree" `
+  -Task "Read the exact file C:\path\to\README.md and summarize it."
+```
+
+Bounded edit:
+
+```powershell
+.\scripts\run-local-agent.ps1 `
+  -WorkingDirectory "C:\path\to\worktree" `
+  -Task "Allowed file: C:\exact\file.md. Change exactly 'old' to 'new'. Do not modify anything else."
+```
+
+The repository-local shortcut (also works when script execution is disabled by
+machine policy) is:
+
+```powershell
+.\local-agent.cmd -WorkingDirectory "C:\path\to\worktree" -Task "Read this exact file and make this exact bounded change."
+```
+
+Review afterward:
+
+```powershell
+git status --short
+git diff --check
+git diff
+```
+
+The launcher exposes only Read/Edit (Read alone with `-ReadOnly`), permits at
+most four turns, binds both gateways to `127.0.0.1`, and enables no cloud
+fallback. It does not run tests, commit, push, or deploy. It refuses dirty
+gateway service sources and occupied ports rather than terminating or attaching
+to processes it did not create.
+
 ## Claude Code smoke status
 
 **Proven (mock-only)** against `@anthropic-ai/claude-code` **2.1.217** on 2026-07-21.
