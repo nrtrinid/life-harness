@@ -51,14 +51,22 @@ asserts this and another asserts a `Read` call performs no filesystem access.
 |---|---|
 | Tool calls per model response | 1 |
 | Parallel tool calls | not allowed |
-| Continuation turns | 4 (`MAX_REAL_TOOL_CONTINUATION_TURNS`) |
+| Continuation turns | 4 by default, configurable 1–12 via `SCOUT_CODING_MAX_TOOL_TURNS` (`Settings.coding_max_tool_turns`, `MAX_REAL_TOOL_CONTINUATION_TURNS` is the unconfigured default) |
+| Edit tool calls per task | 4, fixed and not configurable (`MAX_REAL_TOOL_EDIT_CALLS`) — a wider tool-turn budget only allows more Reads/verification, never more writes |
 | Tool-call input bytes | 8 KiB (existing `MAX_TOOL_CALL_INPUT_BYTES`) |
 | Tool-result content bytes | 64 KiB (existing `MAX_TOOL_RESULT_CONTENT_BYTES`) |
 | Total input budget | unchanged |
 
-Once four tool turns are present in the transcript, tools are **withheld** from
-the template and a final-answer directive is appended. If the model requests a
-tool anyway, the request fails closed.
+Once the configured tool-turn limit is reached in the transcript, tools are
+**withheld** from the template and a final-answer directive is appended. If
+the model requests a tool anyway, the request fails closed. Once the fixed
+four-Edit cap is reached, Edit is withheld from the template (Read remains
+available for verification) and a candidate Edit call still fails closed with
+a distinct error if the model requests one anyway. A manually started service
+that never sets `SCOUT_CODING_MAX_TOOL_TURNS` keeps the original four-turn
+behavior unchanged. The one-command local-agent launcher
+(`scripts/local-agent/LocalAgent.psm1`) sets this automatically from its own
+`-MaxTurns` selection when it starts ai-gateway.
 
 ## Parser outcomes (all fail closed)
 
