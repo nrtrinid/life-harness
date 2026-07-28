@@ -62,6 +62,74 @@ describe("attemptJournal", () => {
     await rm(journalDir, { recursive: true, force: true });
   });
 
+  it("spawns once for a review-profile attemptId and replays completed results", async () => {
+    const reviewBinding = {
+      planId: "plan-1",
+      actionId: "plan-1::3::launch_review::task-1::review",
+      stateRevision: 3,
+      profile: "cursor_review" as const,
+      cardId: "card-1",
+      stepId: "step-1",
+      taskId: "task-1",
+      phase: "review",
+      clarifiedSpecRevision: 1
+    };
+    const reviewRequest = (attemptId: string): FeatureSprintRunnerRequest => ({
+      profile: "cursor_review",
+      promptMarkdown: "Review the slice.",
+      planId: "plan-1",
+      stepId: "step-1",
+      repoPath: path.join(os.tmpdir(), "unused-repo"),
+      attemptId,
+      attemptBinding: reviewBinding
+    });
+    const reviewOk = (runId: string): FeatureSprintRunnerResponse => ({
+      ok: true,
+      profile: "cursor_review",
+      outputText: "```feature-review-verdict\n{\"status\":\"accepted\",\"verdict\":\"ok\"}\n```",
+      startedAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      runId,
+      resultUsability: "usable"
+    });
+
+    const runOnce = vi.fn(async () => reviewOk("spawned-review-1"));
+    const first = await runFeatureSprintPacketWithAttemptJournal(reviewRequest("attempt-review-1"), {
+      journalDir,
+      runOnce
+    });
+    expect("conflict" in first).toBe(false);
+    if ("conflict" in first) {
+      return;
+    }
+    expect(first.ok).toBe(true);
+    expect(runOnce).toHaveBeenCalledTimes(1);
+
+    const second = await runFeatureSprintPacketWithAttemptJournal(reviewRequest("attempt-review-1"), {
+      journalDir,
+      runOnce
+    });
+    expect("conflict" in second).toBe(false);
+    if ("conflict" in second) {
+      return;
+    }
+    expect(second.outputText).toBe(first.outputText);
+    expect(runOnce).toHaveBeenCalledTimes(1);
+
+    const mismatched = await runFeatureSprintPacketWithAttemptJournal(
+      {
+        ...reviewRequest("attempt-review-1"),
+        attemptBinding: { ...reviewBinding, stateRevision: 99 }
+      },
+      { journalDir, runOnce }
+    );
+    expect("conflict" in mismatched).toBe(true);
+    if ("conflict" in mismatched) {
+      expect(mismatched.conflict.status).toBe("identity_conflict");
+    }
+    expect(runOnce).toHaveBeenCalledTimes(1);
+  });
+
   it("spawns once for an attemptId and replays completed results", async () => {
     const runOnce = vi.fn(async () => okResult("spawned-1"));
     const first = await runFeatureSprintPacketWithAttemptJournal(baseRequest("attempt-1"), {

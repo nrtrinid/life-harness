@@ -5,6 +5,7 @@ import type {
   FeatureSprintRunnerProfile,
   FeatureSprintRunnerResponse
 } from "./featureSprintRunner";
+import { isReviewProfile } from "./featureSprintRunner";
 import type {
   HarnessFeatureSprintExecutionAttempt,
   HarnessFeatureSprintExecutionAttemptStatus
@@ -112,6 +113,15 @@ export function claimFeatureSprintExecutionAttempt(
       error: "An open execution attempt already exists for this plan.",
       existingAttempt: openForPlan
     };
+  }
+
+  if (isReviewProfile(input.profile)) {
+    if (!input.taskId?.trim() || !input.stepId?.trim()) {
+      return {
+        ok: false,
+        error: "Durable review claims require taskId and stepId."
+      };
+    }
   }
 
   const timestamp = input.now ?? nowIso();

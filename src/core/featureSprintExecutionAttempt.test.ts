@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   abandonFeatureSprintExecutionAttempt,
   attachFeatureSprintExecutionAttemptResponse,
+  buildAttemptBindingFromAttempt,
   claimFeatureSprintExecutionAttempt,
   getOpenFeatureSprintExecutionAttemptForAction,
   getOpenFeatureSprintExecutionAttemptForPlan,
@@ -42,6 +43,26 @@ function okResponse(runId = "run-1"): FeatureSprintRunnerResponse {
 }
 
 describe("featureSprintExecutionAttempt", () => {
+  it("claims review-profile attempts with review phase binding", () => {
+    const state = createCleanBootstrapState();
+    const claimed = claimFeatureSprintExecutionAttempt(state, {
+      ...baseClaimInput(),
+      profile: "cursor_review",
+      phase: "review",
+      actionId: "plan-1::3::launch_review::task-1::review"
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) {
+      return;
+    }
+    expect(claimed.attempt.profile).toBe("cursor_review");
+    expect(claimed.attempt.phase).toBe("review");
+    const binding = buildAttemptBindingFromAttempt(claimed.attempt);
+    expect(binding.profile).toBe("cursor_review");
+    expect(binding.phase).toBe("review");
+    expect(binding.clarifiedSpecRevision).toBe(1);
+  });
+
   it("claims before any runner call and blocks duplicate open attempts", () => {
     const state = createCleanBootstrapState();
     const claimed = claimFeatureSprintExecutionAttempt(state, baseClaimInput());

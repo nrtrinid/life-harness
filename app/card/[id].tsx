@@ -124,6 +124,12 @@ import {
   createDurableLaunchMutex
 } from "../../src/core/featureSprintDurableLaunchGuard";
 import {
+  canStageReviewOutputOnStep,
+  describeStagedReviewOutputDetail,
+  finalizeDurableReviewImportAfterApply,
+  findPlanStepForDurableReviewAttempt
+} from "../../src/core/featureSprintReviewAttemptRecovery";
+import {
   promptAuditFenceReadinessNotice,
   reviewFenceReadinessNotice,
   scopingFenceReadinessNotice
@@ -1260,17 +1266,42 @@ export default function CardDetailScreen() {
         return;
       }
       if (status.result.ok) {
-        setAgentOutputText(composeImplementationRunnerOutputSummary(status.result));
+        if (isReviewProfile(openExecutionAttempt.profile)) {
+          setReviewImportText(status.result.outputText ?? "");
+          const output = status.result.outputText?.trim();
+          if (output) {
+            const located = findPlanStepForDurableReviewAttempt(
+              recovered.data ?? lifeHarnessData,
+              openExecutionAttempt
+            );
+            if (!located.ok) {
+              showNotice(
+                "warning",
+                `${located.error} Review textarea was filled for inspection only.`
+              );
+            } else if (canStageReviewOutputOnStep(located.step)) {
+              updateFeatureSprintStep(openExecutionAttempt.planId, located.step.id, {
+                reviewVerdict: output
+              });
+            }
+          }
+        } else {
+          setAgentOutputText(composeImplementationRunnerOutputSummary(status.result));
+        }
       }
       // A hung original POST keeps kernel "Working…" / running flags set; clear them once
-      // journaled recovery is attached so later legal actions (e.g. launch_review) can trigger.
+      // journaled recovery is attached so later legal actions can trigger.
       setIsTriggeringKernelAction(false);
       setIsRunningImplementation(false);
+      setIsRunningReview(false);
+      const kindLabel = isReviewProfile(openExecutionAttempt.profile)
+        ? "review"
+        : "implementation";
       const noticeText = recovered.transportLossRepaired
-        ? "Recovered journaled implementation success after transport loss. Local runner history repaired. No provider relaunch."
+        ? `Recovered journaled ${kindLabel} success after transport loss. Local runner history repaired. No provider relaunch.`
         : recovered.historyRepairSkipped
-          ? `Retrieved persisted runner result for this attempt. ${recovered.historyRepairSkipped} No provider relaunch.`
-          : "Retrieved persisted runner result for this attempt. No provider relaunch.";
+          ? `Retrieved persisted ${kindLabel} runner result for this attempt. ${recovered.historyRepairSkipped} No provider relaunch.`
+          : `Retrieved persisted ${kindLabel} runner result for this attempt. No provider relaunch.`;
       showNotice("success", noticeText);
       return;
     }
@@ -1296,6 +1327,30 @@ export default function CardDetailScreen() {
   function handleResumeApplyOpenExecutionAttemptResult() {
     if (!openExecutionAttempt?.result?.ok) {
       showNotice("warning", "No usable persisted response on this attempt to resume.");
+      return;
+    }
+    if (isReviewProfile(openExecutionAttempt.profile)) {
+      const output = openExecutionAttempt.result.outputText ?? "";
+      setReviewImportText(output);
+      if (output.trim()) {
+        const located = findPlanStepForDurableReviewAttempt(lifeHarnessData, openExecutionAttempt);
+        if (!located.ok) {
+          showNotice(
+            "warning",
+            `${located.error} Review textarea was filled for inspection only. No provider relaunch.`
+          );
+          return;
+        }
+        if (canStageReviewOutputOnStep(located.step)) {
+          updateFeatureSprintStep(openExecutionAttempt.planId, located.step.id, {
+            reviewVerdict: output
+          });
+        }
+      }
+      showNotice(
+        "success",
+        "Loaded persisted review attempt result into the review import field. Inspect, then Import review verdict. No provider relaunch."
+      );
       return;
     }
     setAgentOutputText(composeImplementationRunnerOutputSummary(openExecutionAttempt.result));
@@ -1334,9 +1389,13 @@ export default function CardDetailScreen() {
     setIsTriggeringKernelAction(true);
     try {
       if (triggerKind === "launch_worker") {
-        // Durable path: claim-before-launch for implementation only.
-        if (validation.next.action === "launch_implementation") {
+        // Durable path: claim-before-launch for implementation and review.
+        if (
+          validation.next.action === "launch_implementation" ||
+          validation.next.action === "launch_review"
+        ) {
           const planIdForLaunch = activeFeatureSprintPlan.id;
+          const isReviewLaunch = validation.next.action === "launch_review";
           const guard = beginDurableLaunchGuard({
             mutex: durableLaunchMutexRef.current,
             hasOpenAttempt: () =>
@@ -1378,7 +1437,21 @@ export default function CardDetailScreen() {
               return;
             }
 
-            const profile = buildRunnerProfile(runnerAgent, "implementation");
+            const profile = buildRunnerProfile(
+              runnerAgent,
+              isReviewLaunch ? "review" : "implementation"
+            );
+            if (isReviewLaunch) {
+              const reviewTaskId = validation.next.executionContext?.taskId?.trim();
+              const reviewStepId = activeFeatureSprintPlan.currentStepId?.trim();
+              if (!reviewTaskId || !reviewStepId) {
+                showNotice(
+                  "warning",
+                  "Durable review launch requires task and step identity on the legal action."
+                );
+                return;
+              }
+            }
             const claim = claimFeatureSprintExecutionAttempt({
               planId: planIdForLaunch,
               actionId: validation.next.actionId,
@@ -1387,7 +1460,9 @@ export default function CardDetailScreen() {
               cardId,
               stepId: activeFeatureSprintPlan.currentStepId,
               taskId: validation.next.executionContext?.taskId,
-              phase: validation.next.executionContext?.phase ?? "implement",
+              phase:
+                validation.next.executionContext?.phase ??
+                (isReviewLaunch ? "review" : "implement"),
               clarifiedSpecRevision: activeFeatureSprintPlan.clarifiedSpec?.revision
             });
             if (!claim.ok || !claim.attempt) {
@@ -1412,10 +1487,17 @@ export default function CardDetailScreen() {
               showNotice("warning", launching.message ?? "Could not persist launching attempt state.");
               return;
             }
-            await handleRunImplementationInWorktree(applyResult.plan, applyResult.data, {
-              kernelDelegatedLaunch: true,
-              durableAttempt: claim.attempt
-            });
+            if (isReviewLaunch) {
+              await handleRunReview(applyResult.plan, applyResult.data, {
+                kernelDelegatedLaunch: true,
+                durableAttempt: claim.attempt
+              });
+            } else {
+              await handleRunImplementationInWorktree(applyResult.plan, applyResult.data, {
+                kernelDelegatedLaunch: true,
+                durableAttempt: claim.attempt
+              });
+            }
             return;
           } finally {
             guard.release();
@@ -1430,9 +1512,7 @@ export default function CardDetailScreen() {
           return;
         }
 
-        if (validation.next.action === "launch_review") {
-          await handleRunReview(applyResult.plan, applyResult.data, { kernelDelegatedLaunch: true });
-        } else if (validation.next.action === "launch_correction") {
+        if (validation.next.action === "launch_correction") {
           await handleRunImplementationInWorktree(applyResult.plan, applyResult.data, {
             kernelDelegatedLaunch: true
           });
@@ -1631,16 +1711,34 @@ export default function CardDetailScreen() {
         return;
       }
 
-      markReviewRunnerRunImportedForVerdict({
-        cardId,
+      const attemptsAfterImport =
+        applyResult.data?.featureSprintExecutionAttempts ?? featureSprintExecutionAttempts ?? [];
+      const finalize = finalizeDurableReviewImportAfterApply({
+        owningAttemptId: artifactResult.artifact.reviewAttemptId,
+        attempts: attemptsAfterImport,
         planId: activeFeatureSprintPlan.id,
-        stepId: activeFeatureSprintPlan.currentStepId,
-        reviewImportText,
-        selectedRunId: selectedRunnerRunId,
-        runnerAgent
+        reconcile: (attemptId) => reconcileFeatureSprintExecutionAttempt(attemptId)
       });
-      setReviewImportText("");
-      showNotice("success", applyResult.message ?? "Review verdict imported.");
+
+      if (!finalize.ok) {
+        showNotice("warning", finalize.notice);
+        return;
+      }
+
+      if (finalize.markHistoryImported) {
+        markReviewRunnerRunImportedForVerdict({
+          cardId,
+          planId: activeFeatureSprintPlan.id,
+          stepId: activeFeatureSprintPlan.currentStepId,
+          reviewImportText,
+          selectedRunId: finalize.historyRunId ?? selectedRunnerRunId,
+          runnerAgent
+        });
+      }
+      if (finalize.clearImportText) {
+        setReviewImportText("");
+      }
+      showNotice("success", finalize.notice);
       return;
     }
 
@@ -1963,7 +2061,10 @@ export default function CardDetailScreen() {
   async function handleRunReview(
     planOverride?: HarnessFeatureSprintPlan,
     dataOverride?: LifeHarnessData,
-    options?: { kernelDelegatedLaunch?: boolean }
+    options?: {
+      kernelDelegatedLaunch?: boolean;
+      durableAttempt?: HarnessFeatureSprintExecutionAttempt;
+    }
   ) {
     const plan = planOverride ?? activeFeatureSprintPlan;
     const harnessData = dataOverride ?? lifeHarnessData;
@@ -2022,6 +2123,15 @@ export default function CardDetailScreen() {
       }
     }
 
+    const durableAttempt = options?.durableAttempt;
+    if (durableAttempt) {
+      const running = markFeatureSprintExecutionAttemptRunning(durableAttempt.attemptId);
+      if (!running.ok) {
+        showNotice("warning", running.message ?? "Could not persist running attempt state.");
+        return;
+      }
+    }
+
     setIsRunningReview(true);
     try {
       const result = await runFeatureSprintPacket({
@@ -2031,11 +2141,71 @@ export default function CardDetailScreen() {
         planId: plan.id,
         stepId: plan.currentStepId,
         repoPath: project?.repoPath,
-        executionContext: executionContextResult.context
+        executionContext: executionContextResult.context,
+        ...(durableAttempt
+          ? {
+              attemptId: durableAttempt.attemptId,
+              attemptBinding: buildAttemptBindingFromAttempt(durableAttempt)
+            }
+          : {})
       });
 
+      let attachedData: LifeHarnessData = harnessData;
+      if (durableAttempt) {
+        const attached = attachFeatureSprintExecutionAttemptResponse(
+          durableAttempt.attemptId,
+          result,
+          {
+            runnerRunId: result.runId,
+            historyRunId: historyCreate.ok ? historyCreate.runId : undefined
+          }
+        );
+        if (attached.preservedRecoveredSuccess) {
+          if (historyCreate.ok && historyCreate.runId) {
+            completeFeatureSprintRunnerRun(historyCreate.runId, result);
+          }
+          const preservedOutput =
+            attached.attempt?.result?.outputText?.trim() || result.outputText?.trim();
+          if (preservedOutput && durableAttempt) {
+            setReviewImportText(preservedOutput);
+            const located = findPlanStepForDurableReviewAttempt(
+              attached.data ?? harnessData,
+              durableAttempt
+            );
+            if (located.ok && canStageReviewOutputOnStep(located.step)) {
+              updateFeatureSprintStep(durableAttempt.planId, located.step.id, {
+                reviewVerdict: preservedOutput
+              });
+            }
+          }
+          showNotice(
+            "warning",
+            "Original review HTTP response was lost, but a recovered journaled result is already attached. No relaunch."
+          );
+          return;
+        }
+        if (!attached.ok) {
+          showNotice(
+            "warning",
+            attached.message ??
+              "Review runner finished but the response could not be persisted on the execution attempt."
+          );
+          return;
+        }
+        if (attached.data) {
+          attachedData = attached.data;
+        }
+      }
+
       if (historyCreate.ok && historyCreate.runId) {
-        completeFeatureSprintRunnerRun(historyCreate.runId, result);
+        const historyUpdate = completeFeatureSprintRunnerRun(historyCreate.runId, result);
+        if (historyUpdate.preservedRecoveredSuccess) {
+          showNotice(
+            "warning",
+            "Original review HTTP response was lost, but recovered journaled history was preserved. No relaunch."
+          );
+          return;
+        }
       }
 
       if (!result.ok || !result.outputText) {
@@ -2050,11 +2220,29 @@ export default function CardDetailScreen() {
       if (historyCreate.ok && historyCreate.runId) {
         setSelectedRunnerRunId(historyCreate.runId);
       }
+      if (durableAttempt && result.outputText.trim()) {
+        // Persist worker output on the attempt-bound step so the kernel can surface
+        // import_review_verdict. Does not set reviewStatus — import remains manual.
+        const located = findPlanStepForDurableReviewAttempt(attachedData, durableAttempt);
+        if (!located.ok) {
+          showNotice(
+            "warning",
+            `${located.error} Review output is in the import field only.`
+          );
+        } else if (canStageReviewOutputOnStep(located.step)) {
+          updateFeatureSprintStep(durableAttempt.planId, located.step.id, {
+            reviewVerdict: result.outputText
+          });
+        }
+      }
       const preview = result.commandPreview ? ` (${result.commandPreview})` : "";
       const fenceNotice = reviewFenceReadinessNotice(result.outputText);
+      const degradedJournal = result.journalDurability === "degraded_in_process_only";
       showNotice(
-        fenceNotice ? "warning" : "success",
-        `Review output ready. Click Import review verdict.${preview}${fenceNotice ? ` ${fenceNotice}` : ""}`
+        fenceNotice || degradedJournal ? "warning" : "success",
+        degradedJournal
+          ? "Review finished and the result was saved in the app, but the runner journal file could not be updated. Restart replay may be unavailable; do not relaunch this attempt."
+          : `Review output ready. Click Import review verdict.${preview}${fenceNotice ? ` ${fenceNotice}` : ""}`
       );
     } finally {
       setIsRunningReview(false);
@@ -2636,9 +2824,13 @@ export default function CardDetailScreen() {
               }
             ]}
           >
-            <Text style={styles.label}>Durable execution attempt</Text>
+            <Text style={styles.label}>
+              Durable {isReviewProfile(openExecutionAttempt.profile) ? "review" : "execution"}{" "}
+              attempt
+            </Text>
             <Text style={styles.bodyText}>
-              {openExecutionAttempt.attemptId} · {openExecutionAttempt.status}
+              {openExecutionAttempt.attemptId} · {openExecutionAttempt.status} ·{" "}
+              {formatRunnerProfileLabel(openExecutionAttempt.profile)}
             </Text>
             <Text style={styles.helpText}>
               Refresh does not relaunch. Check status, resume apply, or abandon explicitly. Starting a
@@ -3034,7 +3226,16 @@ export default function CardDetailScreen() {
             ))}
             {currentFeatureStep?.reviewVerdict ? (
               <>
-                <Text style={[styles.label, { marginTop: 12 }]}>Latest review</Text>
+                <Text style={[styles.label, { marginTop: 12 }]}>
+                  {currentFeatureStep.reviewStatus
+                    ? "Latest review"
+                    : "Staged review output"}
+                </Text>
+                {!currentFeatureStep.reviewStatus ? (
+                  <Text style={[styles.bodyText, { marginBottom: 4 }]}>
+                    {describeStagedReviewOutputDetail(currentFeatureStep)}
+                  </Text>
+                ) : null}
                 <Text style={styles.bodyText}>{currentFeatureStep.reviewVerdict}</Text>
               </>
             ) : null}

@@ -24,6 +24,11 @@ import {
   type HarnessFeatureSprintNextLegalAction
 } from "./featureSprintTaskContract";
 import {
+  getFeatureSprintExecutionAttempt,
+  listFeatureSprintExecutionAttempts,
+  OPEN_FEATURE_SPRINT_ATTEMPT_STATUSES
+} from "./featureSprintExecutionAttempt";
+import {
   adoptSprintMapExecutionForPlan,
   completeFeatureSprintPlan,
   importFeaturePromptLocalizationFromText,
@@ -32,10 +37,12 @@ import {
   updateFeatureSprintPlan,
   updateFeatureSprintStep
 } from "./featureSprintOrchestrator";
+import { isReviewProfile } from "./featureSprintRunner";
 import type { LifeHarnessData } from "./lifeHarnessData";
 import type {
   HarnessFeatureSprintActionAuditEntry,
   HarnessFeatureSprintClarifiedSpec,
+  HarnessFeatureSprintExecutionAttempt,
   HarnessFeatureSprintHumanHoldReason,
   HarnessFeatureSprintLegalAction,
   HarnessFeatureSprintMap,
@@ -76,6 +83,11 @@ export type ReviewVerdictArtifact = {
   frozenSpecRevision: number;
   /** Full text containing a feature-review-verdict fence. */
   text: string;
+  /**
+   * Optional durable review-attempt ownership. Ephemeral apply input only —
+   * not a top-level LifeHarnessData store.
+   */
+  reviewAttemptId?: string;
 };
 
 export type SpecDraftArtifact = {
@@ -294,6 +306,112 @@ function nextAfter(
  * Recalculates legality, rejects stale/wrong actions, applies artifacts idempotently.
  * Does not launch real providers.
  */
+function isOpenAttemptStatus(status: HarnessFeatureSprintExecutionAttempt["status"]): boolean {
+  return (OPEN_FEATURE_SPRINT_ATTEMPT_STATUSES as readonly string[]).includes(status);
+}
+
+function listOpenReviewAttemptsForPlan(
+  data: LifeHarnessData,
+  planId: string
+): HarnessFeatureSprintExecutionAttempt[] {
+  return listFeatureSprintExecutionAttempts(data).filter(
+    (row) => row.planId === planId && isReviewProfile(row.profile) && isOpenAttemptStatus(row.status)
+  );
+}
+
+/**
+ * Fail-closed ownership checks for durable review verdict import.
+ * Returns undefined when the legacy (no attempt id / no conflicting open review) path may proceed.
+ */
+export function validateReviewVerdictAttemptOwnership(input: {
+  data: LifeHarnessData;
+  planId: string;
+  taskId: string;
+  stepId: string;
+  frozenSpecRevision: number;
+  reviewAttemptId?: string;
+}): { ok: true; attempt?: HarnessFeatureSprintExecutionAttempt } | { ok: false; error: string } {
+  const trimmedId = input.reviewAttemptId?.trim() || undefined;
+  const openReviewAttempts = listOpenReviewAttemptsForPlan(input.data, input.planId);
+
+  if (!trimmedId) {
+    if (openReviewAttempts.length > 0) {
+      return {
+        ok: false,
+        error:
+          "A durable review attempt is open for this plan. Re-bind the verdict to that attempt before import."
+      };
+    }
+    return { ok: true };
+  }
+
+  const attempt = getFeatureSprintExecutionAttempt(input.data, trimmedId);
+  if (!attempt) {
+    return { ok: false, error: `Review attempt not found: ${trimmedId}` };
+  }
+  if (!isReviewProfile(attempt.profile)) {
+    return {
+      ok: false,
+      error: `Attempt ${trimmedId} is not a review-profile attempt.`
+    };
+  }
+  if (attempt.planId !== input.planId) {
+    return { ok: false, error: "Review attempt planId mismatch." };
+  }
+  if (!attempt.taskId?.trim()) {
+    return {
+      ok: false,
+      error: `Review attempt ${trimmedId} is missing taskId; durable verdict ownership fails closed.`
+    };
+  }
+  if (attempt.taskId !== input.taskId) {
+    return { ok: false, error: "Review attempt taskId mismatch." };
+  }
+  if (!attempt.stepId?.trim()) {
+    return {
+      ok: false,
+      error: `Review attempt ${trimmedId} is missing stepId; durable verdict ownership fails closed.`
+    };
+  }
+  if (attempt.stepId !== input.stepId) {
+    return { ok: false, error: "Review attempt stepId mismatch." };
+  }
+  if (attempt.phase && attempt.phase !== "review") {
+    return {
+      ok: false,
+      error: `Review attempt ${trimmedId} phase must be review (got ${attempt.phase}).`
+    };
+  }
+  if (
+    attempt.clarifiedSpecRevision === undefined ||
+    !Number.isFinite(attempt.clarifiedSpecRevision)
+  ) {
+    return {
+      ok: false,
+      error: `Review attempt ${trimmedId} is missing clarifiedSpecRevision; durable verdict ownership fails closed.`
+    };
+  }
+  if (attempt.clarifiedSpecRevision !== input.frozenSpecRevision) {
+    return { ok: false, error: "Review attempt clarified-spec revision mismatch." };
+  }
+  if (attempt.status !== "response_received") {
+    return {
+      ok: false,
+      error: `Review attempt ${trimmedId} must be response_received before verdict import (status: ${attempt.status}).`
+    };
+  }
+
+  const conflicting = openReviewAttempts.find((row) => row.attemptId !== trimmedId);
+  if (conflicting) {
+    return {
+      ok: false,
+      error: `Open review attempt ${conflicting.attemptId} conflicts with verdict ownership ${trimmedId}.`
+    };
+  }
+
+  return { ok: true, attempt };
+}
+
 export function applyFeatureSprintLegalAction(
   data: LifeHarnessData,
   input: ApplyFeatureSprintLegalActionInput,
@@ -958,6 +1076,18 @@ export function applyFeatureSprintLegalAction(
             holdReason: "missing_evidence",
             next: expected
           };
+        }
+
+        const ownership = validateReviewVerdictAttemptOwnership({
+          data,
+          planId: plan.id,
+          taskId,
+          stepId: linked.stepId,
+          frozenSpecRevision: artifact.frozenSpecRevision,
+          reviewAttemptId: artifact.reviewAttemptId
+        });
+        if (!ownership.ok) {
+          return { ok: false, error: ownership.error, next: expected };
         }
 
         const imported = importFeatureReviewVerdictFromText(
