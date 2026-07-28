@@ -56,7 +56,7 @@ Kernel-managed legacy controls disabled in the UI include:
 - No background execution loop or serial autopilot.
 - No automatic provider launches on render or state change.
 - No automatic proof save, verdict import, task advance, or sprint completion.
-- **Durable claim-before-launch** applies to `launch_implementation` only (app attempt + runner journal). Review/correction/localization remain non-durable in this slice.
+- **Durable claim-before-launch** applies to `launch_implementation` and `launch_review` for kernel-managed plans (app attempt + runner journal). Verdict import remains an explicit manual gate. Legacy plans without `clarifiedSpec` keep the non-durable review route. Correction and localization launches remain non-durable in this slice.
 - Runner duration is not inferred when the runner cannot measure it accurately.
 
 ## Telemetry

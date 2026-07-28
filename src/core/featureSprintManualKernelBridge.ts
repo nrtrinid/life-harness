@@ -11,6 +11,7 @@ import {
   type SpecDraftArtifact
 } from "./featureSprintApplyLegalAction";
 import { listOpenRequiredClarifications } from "./featureSprintClarifiedSpec";
+import { listFeatureSprintExecutionAttempts } from "./featureSprintExecutionAttempt";
 import { buildImplementationProofFromSources, resolveLatestImplementationRunForStep } from "./featureSprintImplementationProof";
 import { findTaskInFeatureSprintMap } from "./featureSprintMap";
 import { getNextFeatureSprintLegalAction } from "./featureSprintNextLegalAction";
@@ -18,6 +19,7 @@ import {
   hasPersistedFeatureSpec,
   parseFeaturePromptLocalizationBlock
 } from "./featureSprintOrchestrator";
+import { isReviewProfile } from "./featureSprintRunner";
 import { buildProjectContextForCard } from "./projectRegistry";
 import {
   resolvePlanStateRevision,
@@ -637,6 +639,14 @@ export function buildReviewVerdictArtifactForStep(
     return { ok: false, error: "Review verdict text is required." };
   }
 
+  const reviewAttemptId = resolveReviewAttemptIdForVerdictArtifact(
+    data,
+    planId,
+    taskId,
+    resolvedStepId,
+    plan.clarifiedSpec.revision
+  );
+
   return {
     ok: true,
     artifact: {
@@ -645,9 +655,42 @@ export function buildReviewVerdictArtifactForStep(
       taskId,
       stepId: resolvedStepId,
       frozenSpecRevision: plan.clarifiedSpec.revision,
-      text: trimmed
+      text: trimmed,
+      ...(reviewAttemptId ? { reviewAttemptId } : {})
     }
   };
+}
+
+function resolveReviewAttemptIdForVerdictArtifact(
+  data: LifeHarnessData,
+  planId: string,
+  taskId: string,
+  stepId: string,
+  frozenSpecRevision: number
+): string | undefined {
+  const candidates = listFeatureSprintExecutionAttempts(data).filter((row) => {
+    if (row.planId !== planId || !isReviewProfile(row.profile)) {
+      return false;
+    }
+    if (row.status !== "response_received") {
+      return false;
+    }
+    if (!row.taskId?.trim() || row.taskId !== taskId) {
+      return false;
+    }
+    if (!row.stepId?.trim() || row.stepId !== stepId) {
+      return false;
+    }
+    if (
+      row.clarifiedSpecRevision === undefined ||
+      !Number.isFinite(row.clarifiedSpecRevision) ||
+      row.clarifiedSpecRevision !== frozenSpecRevision
+    ) {
+      return false;
+    }
+    return true;
+  });
+  return candidates[0]?.attemptId;
 }
 
 export function buildLocalizationArtifactForStep(

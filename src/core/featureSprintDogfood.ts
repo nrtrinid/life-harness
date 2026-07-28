@@ -433,14 +433,25 @@ function buildChecks(context: BuildContext): FeatureSprintDogfoodCheck[] {
   checks.push({
     id: "review_output",
     label: "Review output",
-    status: step?.reviewVerdict ? "done" : hasOutput(latestReviewRun) ? "ready" : step?.outputSummary ? "missing" : "missing",
-    detail: step?.reviewVerdict
-      ? "Review verdict is saved on the current step."
-      : hasOutput(latestReviewRun)
-        ? "Latest review run has output ready to import."
-        : step?.outputSummary
-          ? `Run review with ${agentLabel} or copy a review packet.`
-          : "Save implementation output before review."
+    status:
+      step?.reviewStatus
+        ? "done"
+        : step?.reviewVerdict
+          ? "ready"
+          : hasOutput(latestReviewRun)
+            ? "ready"
+            : step?.outputSummary
+              ? "missing"
+              : "missing",
+    detail: step?.reviewStatus
+      ? "Review verdict imported on the current step."
+      : step?.reviewVerdict
+        ? "Review output staged — manual verdict import required."
+        : hasOutput(latestReviewRun)
+          ? "Latest review run has output ready to import."
+          : step?.outputSummary
+            ? `Run review with ${agentLabel} or copy a review packet.`
+            : "Save implementation output before review."
   });
 
   checks.push({
@@ -449,7 +460,9 @@ function buildChecks(context: BuildContext): FeatureSprintDogfoodCheck[] {
     status: step?.reviewStatus ? (step.reviewStatus === "accepted" ? "ready" : "warning") : "missing",
     detail: step?.reviewStatus
       ? `Review status: ${step.reviewStatus}.`
-      : "Import a review verdict before advancing."
+      : step?.reviewVerdict
+        ? "Review output staged — manual verdict import required."
+        : "Import a review verdict before advancing."
   });
 
   checks.push({
@@ -596,6 +609,14 @@ function buildNextAction(context: BuildContext): FeatureSprintDogfoodNextAction 
       kind: "run_implementation",
       label: "Run implementation in worktree",
       detail: `Optional: copy/import localization and prompt audit first. Then use Run implementation with ${agentLabel} below, or copy the implementation prompt for manual agent work.`
+    };
+  }
+
+  if (step?.outputSummary && !step.reviewStatus && step.reviewVerdict) {
+    return {
+      kind: "import_review",
+      label: "Import review verdict",
+      detail: "Review output staged — manual verdict import required."
     };
   }
 

@@ -362,6 +362,36 @@ describe("buildFeatureSprintDogfoodSummary", () => {
     expect(nextKind(data)).toBe("import_review");
   });
 
+  it("treats staged reviewVerdict without reviewStatus as import-required, not accepted", () => {
+    const data = baseData({
+      featureSprintPlans: [
+        fixturePlan({
+          steps: [
+            fixtureStep({
+              status: "sent",
+              outputSummary: "Implemented core.",
+              reviewVerdict: "```feature-review-verdict\nstatus: accepted\nnotes: raw\n```",
+              reviewStatus: undefined
+            })
+          ]
+        })
+      ]
+    });
+    const summary = buildFeatureSprintDogfoodSummary(data, CARD_ID, { runnerHealth: "available" });
+    expect(summary.nextAction.kind).toBe("import_review");
+    expect(summary.nextAction.detail).toContain("Review output staged — manual verdict import required.");
+    expect(summary.checks.find((check) => check.id === "review_output")?.detail).toContain(
+      "Review output staged — manual verdict import required."
+    );
+    expect(summary.checks.find((check) => check.id === "review_verdict")?.status).toBe("missing");
+    expect(summary.checks.find((check) => check.id === "review_verdict")?.detail).toContain(
+      "manual verdict import required"
+    );
+    expect(summary.checks.find((check) => check.id === "review_verdict")?.detail).not.toMatch(
+      /accepted|imported on the current step/i
+    );
+  });
+
   it("points accepted review to advance_step", () => {
     const data = baseData({
       featureSprintPlans: [

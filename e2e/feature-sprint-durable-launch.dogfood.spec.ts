@@ -107,9 +107,9 @@ test.describe("Feature Sprint durable kernel launch dogfood", () => {
     await statusResponsePromise;
 
     await expect(
-      page.getByText("Retrieved persisted runner result for this attempt. No provider relaunch.", {
-        exact: true
-      })
+      page.getByText(
+        /Retrieved persisted implementation runner result for this attempt\.|Recovered journaled implementation success after transport loss\./
+      )
     ).toBeVisible({ timeout: 10_000 });
 
     const runPostsDuringRecover: string[] = [];
@@ -255,9 +255,9 @@ test.describe("Feature Sprint durable kernel launch dogfood", () => {
     await checkButton.click({ force: true });
     await expect.poll(async () => statusGets.length, { timeout: 30_000 }).toBeGreaterThan(getsBeforeRepeat);
     await expect(
-      page.getByText("Retrieved persisted runner result for this attempt. No provider relaunch.", {
-        exact: true
-      })
+      page.getByText(
+        /Retrieved persisted implementation runner result for this attempt\.|Recovered journaled implementation success after transport loss\./
+      )
     ).toBeVisible({ timeout: 30_000 });
     // Details pane may duplicate the summary line; history row count stays one.
     await expect(page.getByText("Changed files: 1", { exact: true })).toHaveCount(1);

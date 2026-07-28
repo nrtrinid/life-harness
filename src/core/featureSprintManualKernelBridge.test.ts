@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { applyFeatureSprintLegalAction } from "./featureSprintApplyLegalAction";
 import {
+  attachFeatureSprintExecutionAttemptResponse,
+  claimFeatureSprintExecutionAttempt,
+  markFeatureSprintExecutionAttemptRunning
+} from "./featureSprintExecutionAttempt";
+import {
   createMockKernelSprintSeed,
   defaultHappyPathScript,
   reviewFence,
@@ -404,6 +409,67 @@ describe("featureSprintManualKernelBridge proof and verdict bridge", () => {
       stepId
     );
     expect(verdictArtifact.ok).toBe(true);
+  });
+
+  it("stamps reviewAttemptId when a matching response_received review attempt exists", () => {
+    const seed = createMockKernelSprintSeed({});
+    const looped = runMockFeatureSprintKernelLoop({
+      state: seed.state,
+      planId: seed.planId,
+      script: defaultHappyPathScript(1),
+      maxSteps: 16
+    });
+    const plan = looped.state.featureSprintPlans[0]!;
+    const stepId = plan.currentStepId!;
+
+    let state = looped.state;
+    const claimed = claimFeatureSprintExecutionAttempt(state, {
+      planId: seed.planId,
+      actionId: `${seed.planId}::review`,
+      stateRevision: 1,
+      profile: "cursor_review",
+      taskId: seed.taskId,
+      stepId,
+      phase: "review",
+      clarifiedSpecRevision: plan.clarifiedSpec?.revision ?? 1
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) {
+      return;
+    }
+    state = claimed.state;
+    const running = markFeatureSprintExecutionAttemptRunning(state, claimed.attempt.attemptId);
+    expect(running.ok).toBe(true);
+    if (!running.ok) {
+      return;
+    }
+    state = running.state;
+    const attached = attachFeatureSprintExecutionAttemptResponse(state, claimed.attempt.attemptId, {
+      ok: true,
+      profile: "cursor_review",
+      outputText: reviewFence("accepted", "Looks good."),
+      startedAt: "2026-07-27T18:00:01.000Z",
+      completedAt: "2026-07-27T18:00:02.000Z",
+      runId: "run-review-stamp",
+      resultUsability: "usable"
+    });
+    expect(attached.ok).toBe(true);
+    if (!attached.ok) {
+      return;
+    }
+    state = attached.state;
+
+    const verdictArtifact = buildReviewVerdictArtifactForStep(
+      state,
+      seed.planId,
+      reviewFence("accepted", "Looks good."),
+      stepId
+    );
+    expect(verdictArtifact.ok).toBe(true);
+    if (!verdictArtifact.ok) {
+      return;
+    }
+    expect(verdictArtifact.artifact.reviewAttemptId).toBe(claimed.attempt.attemptId);
   });
 });
 
