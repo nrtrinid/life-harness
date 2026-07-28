@@ -390,8 +390,39 @@ FINAL_ANSWER_DIRECTIVE = (
 )
 
 
-def build_tool_mode_system(base_system: str, *, tools_exhausted: bool) -> str:
+#: C4C structured patch proposal mode (default OFF). Appended only when
+#: Settings.enable_structured_coding_patches is set. Read stays available so
+#: the model can still inspect files; only the write path changes.
+STRUCTURED_PATCH_INSTRUCTIONS = """
+# Structured patch mode
+
+- When an implementation change is required, do not call Edit. After inspecting
+  the allowed files, return exactly one `local-patch-set` fenced JSON proposal.
+- Use exact existing text for every old_string. Include only the minimum edits
+  required. Do not describe changes outside the fence. Do not claim the patch
+  was applied; the harness will validate and apply it separately.
+- old_string must be the file's own text. Read results may be shown with line
+  numbers and tab separators for your convenience; those are display only and
+  must never appear inside old_string or new_string.
+- The fence body must be valid JSON. Escape tabs, newlines, quotes and
+  backslashes properly inside JSON strings.
+- The fence must contain only JSON, in this shape:
+
+```local-patch-set
+{"edits": [{"file_path": "<exact allowed path>", "old_string": "<exact existing text>", "new_string": "<replacement>"}]}
+```
+""".strip()
+
+
+def build_tool_mode_system(
+    base_system: str,
+    *,
+    tools_exhausted: bool,
+    structured_patches: bool = False,
+) -> str:
     parts = [base_system.strip(), TOOL_MODE_INSTRUCTIONS]
+    if structured_patches:
+        parts.append(STRUCTURED_PATCH_INSTRUCTIONS)
     if tools_exhausted:
         parts.append(FINAL_ANSWER_DIRECTIVE)
     return "\n\n".join(p for p in parts if p)

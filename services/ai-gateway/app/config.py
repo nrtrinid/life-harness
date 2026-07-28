@@ -182,6 +182,14 @@ class Settings:
     # keeps the original four-turn behavior exactly.
     coding_max_tool_turns: int = 4
 
+    # C4C: structured patch proposal mode. Default OFF. When enabled, the
+    # model is instructed to return one validated `local-patch-set` fenced
+    # proposal instead of calling Edit. The gateway itself gains NO new
+    # capability from this flag -- it only changes the system prompt. All
+    # parsing, validation and application live in the external deterministic
+    # executor (scripts/local-patch/), never in this service.
+    enable_structured_coding_patches: bool = False
+
     @classmethod
 
     def from_env(cls) -> "Settings":
@@ -312,6 +320,11 @@ class Settings:
 
             # C4B: per-process tool-turn budget for the real coding tool
             # contract — default 4, validated range [1, 12].
+            # C4C structured patch proposal mode — default OFF.
+            enable_structured_coding_patches=_env_flag(
+                "SCOUT_ENABLE_STRUCTURED_CODING_PATCHES", False
+            ),
+
             coding_max_tool_turns=_parse_coding_max_tool_turns(
                 os.getenv("SCOUT_CODING_MAX_TOOL_TURNS"), default=4
             ),

@@ -260,7 +260,13 @@ def _run_real_tool_turn(
     else:
         tool_specs = rt.build_tool_specs(request.tools)
     system = rt.build_tool_mode_system(
-        build_coding_system(request), tools_exhausted=exhausted
+        build_coding_system(request),
+        tools_exhausted=exhausted,
+        # C4C: prompt-only change, default OFF. getattr keeps Settings built
+        # without the field on the original behavior.
+        structured_patches=bool(
+            getattr(settings, "enable_structured_coding_patches", False)
+        ),
     )
     turns = rt.build_tool_aware_turns(request.messages)
 
