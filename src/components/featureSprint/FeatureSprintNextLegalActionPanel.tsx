@@ -5,6 +5,8 @@ import {
   formatFeatureSprintLegalActionFailure,
   type FeatureSprintNextLegalActionPresentation
 } from "../../core/featureSprintManualKernelBridge";
+import type { FeaturePacketBuildResult } from "../../core/featureSprintOrchestrator";
+import type { ReviewCycleHandoffPresentationKind } from "../../core/featureSprintReviewCycleHandoff";
 import { colors, styles } from "../styles";
 
 function modeLabel(mode: FeatureSprintNextLegalActionPresentation["mode"]): string {
@@ -31,20 +33,34 @@ function triggerLabel(presentation: FeatureSprintNextLegalActionPresentation): s
   return `Apply ${presentation.label}`;
 }
 
+function handoffKindLabel(kind: ReviewCycleHandoffPresentationKind): string {
+  return kind === "correction" ? "Correction handoff packet" : "Re-review handoff packet";
+}
+
 export function FeatureSprintNextLegalActionPanel({
   presentation,
   isTriggering = false,
-  onTrigger
+  onTrigger,
+  handoffKind,
+  handoffResult,
+  onCopyHandoff
 }: {
   presentation: FeatureSprintNextLegalActionPresentation;
   isTriggering?: boolean;
   onTrigger?: () => void;
+  handoffKind?: ReviewCycleHandoffPresentationKind;
+  handoffResult?: FeaturePacketBuildResult;
+  onCopyHandoff?: () => void;
 }) {
   const next = presentation.next;
   const holdDetail =
     next?.holdReason != null
       ? formatFeatureSprintLegalActionFailure(next.reason, next.holdReason)
       : undefined;
+  const handoffMarkdown =
+    handoffResult && handoffResult.ok ? handoffResult.markdown : undefined;
+  const handoffError =
+    handoffResult && !handoffResult.ok ? handoffResult.error : undefined;
 
   return (
     <View
@@ -110,6 +126,33 @@ export function FeatureSprintNextLegalActionPanel({
           {holdDetail ? (
             <Text style={[styles.helpText, { color: colors.accentPrimary }]}>{holdDetail}</Text>
           ) : null}
+        </View>
+      ) : null}
+
+      {handoffKind ? (
+        <View style={{ marginTop: 12, gap: 6 }}>
+          <Text style={styles.label}>{handoffKindLabel(handoffKind)}</Text>
+          {handoffError ? (
+            <Text style={[styles.helpText, { color: colors.accentPrimary }]}>{handoffError}</Text>
+          ) : null}
+          {handoffMarkdown ? (
+            <Text style={[styles.bodyText, { maxHeight: 180 }]} selectable>
+              {handoffMarkdown}
+            </Text>
+          ) : null}
+          {handoffMarkdown && onCopyHandoff ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onCopyHandoff}
+              style={styles.secondaryAction}
+              testID="feature-sprint-handoff-copy"
+            >
+              <Text style={styles.secondaryActionText}>Copy handoff packet</Text>
+            </Pressable>
+          ) : null}
+          <Text style={styles.helpText}>
+            Inspect or copy only — does not launch a worker or advance the plan.
+          </Text>
         </View>
       ) : null}
 

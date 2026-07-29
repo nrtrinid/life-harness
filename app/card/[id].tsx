@@ -130,6 +130,10 @@ import {
   findPlanStepForDurableReviewAttempt
 } from "../../src/core/featureSprintReviewAttemptRecovery";
 import {
+  createReviewCycleHandoffCopyHandler,
+  resolveReviewCycleHandoffForLegalAction
+} from "../../src/core/featureSprintReviewCycleHandoff";
+import {
   promptAuditFenceReadinessNotice,
   reviewFenceReadinessNotice,
   scopingFenceReadinessNotice
@@ -733,6 +737,47 @@ export default function CardDetailScreen() {
         ? presentFeatureSprintNextLegalAction(lifeHarnessData, activeFeatureSprintPlan.id)
         : null,
     [lifeHarnessData, activeFeatureSprintPlan?.id, activeFeatureSprintPlan?.stateRevision]
+  );
+  const reviewCycleHandoffPresentation = useMemo(() => {
+    const action = kernelNextLegalActionPresentation?.next?.action;
+    if (!activeFeatureSprintPlan || !action) {
+      return undefined;
+    }
+    return resolveReviewCycleHandoffForLegalAction({
+      data: lifeHarnessData,
+      planId: activeFeatureSprintPlan.id,
+      stepId: activeFeatureSprintPlan.currentStepId,
+      action
+    });
+  }, [
+    activeFeatureSprintPlan,
+    lifeHarnessData,
+    kernelNextLegalActionPresentation?.next?.action,
+    activeFeatureSprintPlan?.currentStepId,
+    activeFeatureSprintPlan?.stateRevision
+  ]);
+  const handleCopyReviewCycleHandoff = useMemo(
+    () =>
+      createReviewCycleHandoffCopyHandler({
+        getMarkdown: () =>
+          reviewCycleHandoffPresentation?.result.ok
+            ? reviewCycleHandoffPresentation.result.markdown
+            : undefined,
+        copyText: async (markdown) => {
+          const copied = await copyTextToClipboard(markdown);
+          if (!copied) {
+            showNotice("warning", "Clipboard unavailable.");
+            return;
+          }
+          showNotice(
+            "success",
+            reviewCycleHandoffPresentation?.kind === "rereview"
+              ? "Re-review handoff packet copied."
+              : "Correction handoff packet copied."
+          );
+        }
+      }),
+    [reviewCycleHandoffPresentation]
   );
   const kernelManagedPlan = Boolean(
     activeFeatureSprintPlan && isKernelManagedFeatureSprintPlan(activeFeatureSprintPlan)
@@ -2809,6 +2854,11 @@ export default function CardDetailScreen() {
             onTrigger={() => {
               void handleTriggerKernelLegalAction();
             }}
+            handoffKind={reviewCycleHandoffPresentation?.kind}
+            handoffResult={reviewCycleHandoffPresentation?.result}
+            onCopyHandoff={
+              reviewCycleHandoffPresentation?.result.ok ? handleCopyReviewCycleHandoff : undefined
+            }
           />
         ) : null}
 

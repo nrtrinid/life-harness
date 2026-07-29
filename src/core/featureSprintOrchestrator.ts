@@ -246,13 +246,15 @@ export type FeatureSprintPlanUpdateInput = Partial<
 export type FeatureSprintStepUpdateInput = Partial<
   Omit<
     HarnessFeatureSprintStep,
-    "id" | "createdAt" | "promptAudit" | "implementationProof"
+    "id" | "createdAt" | "promptAudit" | "implementationProof" | "importedReviewAttemptId"
   >
 > & {
   /** Pass null to clear promptAudit on the step. */
   promptAudit?: HarnessFeatureSprintStepPromptAudit | null;
   /** Pass null to clear implementationProof on the step. */
   implementationProof?: HarnessFeatureSprintStepImplementationProof | null;
+  /** Pass null to clear exact imported review attempt ownership. */
+  importedReviewAttemptId?: string | null;
   workerOutputSource?: HarnessFeatureSprintWorkerOutputSource;
   fallbackChangedFiles?: string[];
 };
@@ -1038,6 +1040,12 @@ export function updateFeatureSprintStep(
         ? cleanOptional(patch.reviewVerdict)
         : current.reviewVerdict,
     reviewStatus: patch.reviewStatus ?? current.reviewStatus,
+    importedReviewAttemptId:
+      patch.importedReviewAttemptId === null
+        ? undefined
+        : patch.importedReviewAttemptId !== undefined
+          ? cleanOptional(patch.importedReviewAttemptId)
+          : current.importedReviewAttemptId,
     frozenSpecRevision:
       patch.frozenSpecRevision !== undefined
         ? patch.frozenSpecRevision
@@ -1904,6 +1912,13 @@ export function normalizeFeatureSprintStep(
     next.workerOutputEvidence = normalizeWorkerOutputEvidenceRecord(step.workerOutputEvidence);
   } else {
     delete next.workerOutputEvidence;
+  }
+
+  const importedOwner = step.importedReviewAttemptId?.trim();
+  if (importedOwner) {
+    next.importedReviewAttemptId = importedOwner;
+  } else {
+    delete next.importedReviewAttemptId;
   }
 
   return next;

@@ -18,6 +18,7 @@ import { getNextFeatureSprintLegalAction } from "./featureSprintNextLegalAction"
 import { resolvePlanStateRevision } from "./featureSprintTaskContract";
 import type { HarnessFeatureSprintNextLegalAction } from "./featureSprintTaskContract";
 import type {
+  HarnessFeatureSprintExecutionAttempt,
   HarnessFeatureSprintLegalAction,
   HarnessFeatureSprintPlan
 } from "./types";
@@ -25,6 +26,7 @@ import type { LifeHarnessData } from "./lifeHarnessData";
 import { createSeedState } from "../data/createSeedState";
 import { updateFeatureSprintStep } from "./featureSprintOrchestrator";
 import { findTaskInFeatureSprintMap } from "./featureSprintMap";
+import { resolvePersistedImportedReviewOwner } from "./featureSprintReviewCycleHandoff";
 
 export type MockKernelWorkerScript = {
   /** When launch_implementation is seen, provide this proof on the following save action. */
@@ -61,6 +63,77 @@ function reviewFence(status: "accepted" | "needs_changes" | "blocked", verdict: 
     JSON.stringify({ status, verdict, followUps: [] }, null, 2),
     "```"
   ].join("\n");
+}
+
+/**
+ * Kernel launch_correction requires an exact persisted imported review owner.
+ * Mock loop injects a reconciled review attempt and stamps step.importedReviewAttemptId
+ * when the script never claimed one (history must not choose the owner).
+ */
+function ensureMockOwningReviewAttemptForCorrection(
+  state: LifeHarnessData,
+  planId: string,
+  action: HarnessFeatureSprintNextLegalAction,
+  now: Date
+): LifeHarnessData {
+  const plan = findPlan(state, planId);
+  const taskId = action.executionContext?.taskId;
+  const frozen = plan?.clarifiedSpec?.revision;
+  if (!plan || !taskId || frozen === undefined || !Number.isFinite(frozen)) {
+    return state;
+  }
+  const found = plan.sprintMap ? findTaskInFeatureSprintMap(plan.sprintMap, taskId) : undefined;
+  const stepId = found?.task.linkedStepId ?? plan.currentStepId;
+  if (!stepId) {
+    return state;
+  }
+  const step = plan.steps.find((item) => item.id === stepId);
+  const existing = resolvePersistedImportedReviewOwner({
+    data: state,
+    planId,
+    taskId,
+    stepId,
+    clarifiedSpecRevision: Math.floor(frozen),
+    importedReviewAttemptId: step?.importedReviewAttemptId
+  });
+  if (existing.ok) {
+    return state;
+  }
+  const timestamp = now.toISOString();
+  const attemptId = `mock_review_${planId}_${stepId}_${timestamp}`;
+  const attempt: HarnessFeatureSprintExecutionAttempt = {
+    attemptId,
+    planId,
+    actionId: `${planId}::mock-review`,
+    stateRevision: resolvePlanStateRevision(plan),
+    profile: "cursor_review",
+    status: "reconciled",
+    claimedAt: timestamp,
+    updatedAt: timestamp,
+    reconciledAt: timestamp,
+    taskId,
+    stepId,
+    phase: "review",
+    clarifiedSpecRevision: Math.floor(frozen)
+  };
+  return {
+    ...state,
+    featureSprintExecutionAttempts: [
+      ...(state.featureSprintExecutionAttempts ?? []),
+      attempt
+    ],
+    featureSprintPlans: state.featureSprintPlans.map((row) => {
+      if (row.id !== planId) {
+        return row;
+      }
+      return {
+        ...row,
+        steps: row.steps.map((item) =>
+          item.id === stepId ? { ...item, importedReviewAttemptId: attemptId } : item
+        )
+      };
+    })
+  };
 }
 
 export function createMockKernelSprintSeed(input: {
@@ -328,6 +401,7 @@ export function runMockFeatureSprintKernelLoop(input: {
 
     if (action.action === "launch_correction") {
       correctionPass += 1;
+      state = ensureMockOwningReviewAttemptForCorrection(state, input.planId, action, now);
     }
 
     const plan = findPlan(state, input.planId)!;

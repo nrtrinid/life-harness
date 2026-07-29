@@ -37,6 +37,7 @@ import {
   updateFeatureSprintPlan,
   updateFeatureSprintStep
 } from "./featureSprintOrchestrator";
+import { buildReviewCycleHandoffSnapshot } from "./featureSprintReviewCycleHandoff";
 import { isReviewProfile } from "./featureSprintRunner";
 import type { LifeHarnessData } from "./lifeHarnessData";
 import type {
@@ -394,10 +395,10 @@ export function validateReviewVerdictAttemptOwnership(input: {
   if (attempt.clarifiedSpecRevision !== input.frozenSpecRevision) {
     return { ok: false, error: "Review attempt clarified-spec revision mismatch." };
   }
-  if (attempt.status !== "response_received") {
+  if (attempt.status !== "response_received" && attempt.status !== "reconciled") {
     return {
       ok: false,
-      error: `Review attempt ${trimmedId} must be response_received before verdict import (status: ${attempt.status}).`
+      error: `Review attempt ${trimmedId} must be response_received or reconciled before verdict import (status: ${attempt.status}).`
     };
   }
 
@@ -761,6 +762,29 @@ export function applyFeatureSprintLegalAction(
             const linked = ensureLinkedStep(working, found.task, timestamp);
             working = linked.plan;
             if (expected.action === "launch_correction") {
+              const liveStep = working.steps.find((step) => step.id === linked.stepId);
+              if (!liveStep) {
+                return {
+                  ok: false,
+                  error: `Linked step not found for correction: ${linked.stepId}`,
+                  next: expected
+                };
+              }
+              // Validate and build the full snapshot before any clear — fail closed leaves state untouched.
+              const snapshot = buildReviewCycleHandoffSnapshot({
+                data,
+                plan: working,
+                task: found.task,
+                step: liveStep,
+                now: timestamp
+              });
+              if (!snapshot.ok) {
+                return {
+                  ok: false,
+                  error: snapshot.error,
+                  next: expected
+                };
+              }
               const attempt = (found.task.correctionAttempt ?? 0) + 1;
               working = {
                 ...working,
@@ -769,20 +793,24 @@ export function applyFeatureSprintLegalAction(
                   correctionAttempt: attempt,
                   status: "in_progress"
                 }),
-                steps: working.steps.map((step) =>
-                  step.id === linked.stepId
-                    ? {
-                        ...step,
-                        correctionAttempt: attempt,
-                        reviewStatus: undefined,
-                        reviewVerdict: undefined,
-                        implementationProof: undefined,
-                        outputSummary: undefined,
-                        status: "ready" as const,
-                        updatedAt: timestamp
-                      }
-                    : step
-                )
+                steps: working.steps.map((step) => {
+                  if (step.id !== linked.stepId) {
+                    return step;
+                  }
+                  const cleared: typeof step = {
+                    ...step,
+                    correctionAttempt: attempt,
+                    reviewCycleHandoff: snapshot.handoff,
+                    reviewStatus: undefined,
+                    reviewVerdict: undefined,
+                    implementationProof: undefined,
+                    outputSummary: undefined,
+                    status: "ready" as const,
+                    updatedAt: timestamp
+                  };
+                  delete cleared.importedReviewAttemptId;
+                  return cleared;
+                })
               };
             } else if (expected.action === "launch_implementation") {
               working = {
@@ -1107,10 +1135,23 @@ export function applyFeatureSprintLegalAction(
         }
         let nextPlan = findPlan(imported.state, plan.id)!;
         const stateRevision = bumpRevision(plan);
+        // Persist exact durable owner when present; legacy omit-ID imports must not fabricate one.
         nextPlan = {
           ...nextPlan,
           stateRevision,
-          updatedAt: timestamp
+          updatedAt: timestamp,
+          steps: nextPlan.steps.map((step) => {
+            if (step.id !== linked.stepId) {
+              return step;
+            }
+            const nextStep: typeof step = { ...step };
+            if (ownership.attempt) {
+              nextStep.importedReviewAttemptId = ownership.attempt.attemptId;
+            } else {
+              delete nextStep.importedReviewAttemptId;
+            }
+            return nextStep;
+          })
         };
         const audit = buildAudit({
           actionId: input.actionId,
