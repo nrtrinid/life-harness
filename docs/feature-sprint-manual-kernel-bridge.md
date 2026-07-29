@@ -57,6 +57,7 @@ Kernel-managed legacy controls disabled in the UI include:
 - No automatic provider launches on render or state change.
 - No automatic proof save, verdict import, task advance, or sprint completion.
 - **Durable claim-before-launch** applies to `launch_implementation` and `launch_review` for kernel-managed plans (app attempt + runner journal). Verdict import remains an explicit manual gate. Legacy plans without `clarifiedSpec` keep the non-durable review route. Correction and localization launches remain non-durable in this slice.
+- **Review-cycle handoff packets** — when Next Legal Action is `launch_correction` or a post-correction `launch_review`, the panel can inspect/copy a deterministic correction or re-review handoff packet. Copy is passive (clipboard only). On durable `import_review_verdict`, Life Harness persists the exact `importedReviewAttemptId` on the step. On `launch_correction` apply, it atomically snapshots that exact owner into `reviewCycleHandoff` (including `capturedFromStateRevision` as provenance only) before clearing live review/proof/ownership fields. Missing or mismatched ownership fails closed without partial clears; attempt history never chooses the owner. Legacy omit-ID imports remain compatible but cannot create an authoritative durable correction snapshot by guessing.
 - Runner duration is not inferred when the runner cannot measure it accurately.
 
 ## Telemetry

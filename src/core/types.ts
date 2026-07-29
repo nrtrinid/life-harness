@@ -516,6 +516,43 @@ export type HarnessFeatureSprintStepImplementationProof = {
   updatedAt: string;
 };
 
+/**
+ * Snapshot of an imported needs_changes review, captured atomically on launch_correction
+ * before live review/proof fields are cleared. Prior findings for rereview come from here only.
+ */
+export type HarnessFeatureSprintReviewCycleHandoffParsedFindings = {
+  status: "needs_changes";
+  verdict: string;
+  nextPrompt?: string;
+  followUps: string[];
+  /** Frozen parser identity for this snapshot (e.g. feature-review-verdict/v1). */
+  parserVersion: string;
+};
+
+export type HarnessFeatureSprintReviewCycleHandoff = {
+  planId: string;
+  taskId: string;
+  stepId: string;
+  clarifiedSpecRevision: number;
+  /**
+   * Pre-apply plan stateRevision at snapshot time.
+   * Provenance only — rereview must not require equality with the current revision.
+   */
+  capturedFromStateRevision: number;
+  reviewStatus: "needs_changes";
+  /** Raw imported review text (canonical). */
+  reviewVerdict: string;
+  /** Required owning durable review attempt for kernel launch_correction snapshots. */
+  reviewAttemptId: string;
+  /** Set only when uniquely resolvable; never guessed. */
+  implementationAttemptId?: string;
+  suggestedPrompt?: string;
+  originalImplementationProof?: HarnessFeatureSprintStepImplementationProof;
+  parsedFindings?: HarnessFeatureSprintReviewCycleHandoffParsedFindings;
+  capturedAt: string;
+  source: "launch_correction";
+};
+
 export type HarnessFeatureSprintStep = {
   id: string;
   title: string;
@@ -531,10 +568,18 @@ export type HarnessFeatureSprintStep = {
   outputSummary?: string;
   reviewVerdict?: string;
   reviewStatus?: HarnessFeatureSprintReviewStatus;
+  /**
+   * Exact durable review attempt that produced the live imported verdict.
+   * Set only on durable import_review_verdict with reviewAttemptId; never inferred from history.
+   * Cleared on launch_correction with live review fields, and on legacy omit-ID imports.
+   */
+  importedReviewAttemptId?: string;
   /** Frozen clarified-spec revision bound to this step's execution artifacts. */
   frozenSpecRevision?: number;
   correctionAttempt?: number;
   maxCorrectionAttempts?: number;
+  /** Prior needs_changes handoff captured on launch_correction (rereview reads this). */
+  reviewCycleHandoff?: HarnessFeatureSprintReviewCycleHandoff;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;

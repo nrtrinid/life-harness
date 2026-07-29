@@ -491,6 +491,13 @@ describe("applyFeatureSprintLegalAction reviewAttemptId ownership", () => {
       })
     );
     expect(applied.ok).toBe(true);
+    if (!applied.ok) {
+      return;
+    }
+    const step = applied.state.featureSprintPlans
+      .find((item) => item.id === seed.planId)!
+      .steps.find((item) => item.id === stepId)!;
+    expect(step.importedReviewAttemptId).toBe(claimed.attempt.attemptId);
   });
 
   it("rejects implementation-profile attempt ids", () => {
@@ -516,7 +523,7 @@ describe("applyFeatureSprintLegalAction reviewAttemptId ownership", () => {
     }
   });
 
-  it("rejects wrong revision, task, step, missing, and non-response_received attempts", () => {
+  it("rejects wrong revision, task, step, missing, and non-completed attempts", () => {
     const { seed, state, stepId, taskId } = stateExpectingImportReviewVerdict();
     const claimed = claimReviewAttempt(state, {
       planId: seed.planId,
@@ -586,6 +593,24 @@ describe("applyFeatureSprintLegalAction reviewAttemptId ownership", () => {
         reviewAttemptId: runningOnly.attempt.attemptId
       }).ok
     ).toBe(false);
+
+    const reconciledOk = validateReviewVerdictAttemptOwnership({
+      data: {
+        ...claimed.state,
+        featureSprintExecutionAttempts: (claimed.state.featureSprintExecutionAttempts ?? []).map(
+          (row) =>
+            row.attemptId === claimed.attempt.attemptId
+              ? { ...row, status: "reconciled" as const, reconciledAt: "2026-07-27T20:11:00.000Z" }
+              : row
+        )
+      },
+      planId: seed.planId,
+      taskId,
+      stepId,
+      frozenSpecRevision: 1,
+      reviewAttemptId: claimed.attempt.attemptId
+    });
+    expect(reconciledOk.ok).toBe(true);
   });
 
   it("rejects durable review attempts missing taskId or stepId", () => {
