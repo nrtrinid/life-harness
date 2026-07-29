@@ -19,6 +19,7 @@ Use instead:
 - `getNextFeatureSprintLegalAction(data, planId)` — pure kernel
 - `applyFeatureSprintLegalAction({ actionId, stateRevision, artifact? })` — typed apply boundary
 - `runMockFeatureSprintKernelLoop(...)` — deterministic mock headless dogfood
+- [`feature-sprint-headless-state-session-v0.1.md`](feature-sprint-headless-state-session-v0.1.md) — Node file-backed session boundary + `npm run feature-sprint:inspect`
 
 ## Defaults
 

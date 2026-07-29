@@ -46,6 +46,7 @@
     "feature-runner:smoke:cursor-content": "powershell -NoProfile -ExecutionPolicy Bypass -File services/feature-sprint-runner/scripts/smoke_cursor_content.ps1",
     "feature-runner:smoke:codex": "powershell -NoProfile -ExecutionPolicy Bypass -File services/feature-sprint-runner/scripts/smoke_codex_real.ps1",
     "feature-runner:smoke:process-tree": "vitest run services/feature-sprint-runner/tests/processTreeCleanup.test.ts",
+    "feature-sprint:inspect": "tsx services/feature-sprint-operator/inspect.ts",
     "dogfood:e2e": "playwright test -c e2e/playwright.config.ts",
     "dogfood:e2e:install": "playwright install chromium",
     "dogfood:test": "vitest run src/dogfood",
