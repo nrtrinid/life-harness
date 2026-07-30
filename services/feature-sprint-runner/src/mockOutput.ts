@@ -1,6 +1,7 @@
 import {
   isPromptAuditProfile,
   isScopingProfile,
+  type FeatureSprintRunnerRequest,
   type FeatureSprintRunnerProfile
 } from "../../../src/core/featureSprintRunner";
 
@@ -56,7 +57,10 @@ const MOCK_PROMPT_AUDIT_OUTPUT = `Prompt audit complete. The implementation prom
 \`\`\`
 `;
 
-export function buildMockRunnerOutput(profile: FeatureSprintRunnerProfile): string {
+export function buildMockRunnerOutput(
+  profile: FeatureSprintRunnerProfile,
+  request?: Pick<FeatureSprintRunnerRequest, "attemptId" | "attemptBinding" | "executionContext">
+): string {
   if (isScopingProfile(profile)) {
     return MOCK_SCOPING_OUTPUT;
   }
@@ -65,5 +69,27 @@ export function buildMockRunnerOutput(profile: FeatureSprintRunnerProfile): stri
     return MOCK_PROMPT_AUDIT_OUTPUT;
   }
 
-  return MOCK_REVIEW_OUTPUT;
+  if (!request?.attemptId || !request.attemptBinding) {
+    return MOCK_REVIEW_OUTPUT;
+  }
+  return `Review complete. The implementation output looks acceptable for this slice.
+
+\`\`\`feature-review-verdict
+${JSON.stringify(
+  {
+    status: "accepted",
+    verdict: "Mock reviewer accepts the slice with minor polish follow-ups.",
+    nextPrompt: "Tighten runner docs and dogfood mock mode.",
+    followUps: ["Verify import gates stay manual"],
+    attemptId: request.attemptId,
+    planId: request.attemptBinding.planId,
+    taskId: request.attemptBinding.taskId,
+    stepId: request.attemptBinding.stepId,
+    clarifiedSpecRevision: request.attemptBinding.clarifiedSpecRevision
+  },
+  null,
+  2
+)}
+\`\`\`
+`;
 }

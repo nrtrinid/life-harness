@@ -14,7 +14,7 @@ The session itself does **not** launch workers or run the operator loop. Shared
 worker orchestration and
 [automatic implementation-proof ingestion](feature-sprint-automatic-implementation-proof-ingestion-v0.1.md)
 can now be composed over its state-port adapter. Review-verdict ingestion
-remains manual.
+is also available through the same adapter; correction execution remains manual.
 
 ## Explicit state-file requirement
 
@@ -117,7 +117,7 @@ Atomic writes: temp sibling file → conditional compare-before-replace → `ren
 
 1. Shared worker orchestration extraction (`feature-sprint-worker-orchestration-extraction-v0.1.md`)
 2. Typed implementation-result ingestion (shipped; see linked slice doc)
-3. Typed review-result ingestion
+3. Typed review-result ingestion (shipped)
 4. Durable correction + rereview packet wiring
 5. Autonomy policy + authorized one-action executor
 6. Operator lease + audit

@@ -170,6 +170,11 @@ export type FeatureReviewVerdictImport = {
   verdict: string;
   nextPrompt?: string;
   followUps?: string[];
+  attemptId?: string;
+  planId?: string;
+  taskId?: string;
+  stepId?: string;
+  clarifiedSpecRevision?: number;
 };
 
 export type FeaturePromptLocalizationImport = {
@@ -1811,7 +1816,16 @@ export function parseFeatureReviewVerdictBlock(text: string): FeatureReviewVerdi
         status: status as HarnessFeatureSprintReviewStatus,
         verdict,
         nextPrompt: typeof item.nextPrompt === "string" ? item.nextPrompt.trim() : undefined,
-        followUps: parseStringList(item.followUps)
+        followUps: parseStringList(item.followUps),
+        attemptId: typeof item.attemptId === "string" ? item.attemptId.trim() : undefined,
+        planId: typeof item.planId === "string" ? item.planId.trim() : undefined,
+        taskId: typeof item.taskId === "string" ? item.taskId.trim() : undefined,
+        stepId: typeof item.stepId === "string" ? item.stepId.trim() : undefined,
+        clarifiedSpecRevision:
+          typeof item.clarifiedSpecRevision === "number" &&
+          Number.isFinite(item.clarifiedSpecRevision)
+            ? item.clarifiedSpecRevision
+            : undefined
       };
     } catch {
       // ignore invalid JSON
@@ -2805,7 +2819,16 @@ export function buildFeatureStepReviewPacket(
   planId: string,
   stepId?: string,
   agentOutput?: string,
-  options: { now?: Date } = {}
+  options: {
+    now?: Date;
+    verdictOwnership?: {
+      attemptId: string;
+      planId: string;
+      taskId: string;
+      stepId: string;
+      clarifiedSpecRevision: number;
+    };
+  } = {}
 ): FeaturePacketBuildResult {
   const plan = findPlan(data, planId);
   if (!plan) {
@@ -2911,7 +2934,8 @@ export function buildFeatureStepReviewPacket(
         status: "accepted",
         verdict: "...",
         nextPrompt: "...",
-        followUps: ["..."]
+        followUps: ["..."],
+        ...(options.verdictOwnership ?? {})
       },
       null,
       2

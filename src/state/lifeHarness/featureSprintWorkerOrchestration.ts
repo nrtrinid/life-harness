@@ -540,8 +540,30 @@ export function createFeatureSprintWorkerOrchestration(
         });
       }
 
+      const attempt = getFeatureSprintExecutionAttempt(lastState, attemptId!);
+      if (!attempt) {
+        return fail("attempt_not_found", "Claimed attempt missing after launching persist.", {
+          attemptId,
+          recoveryRecommended: true
+        });
+      }
+      const reviewTaskId = attempt.taskId?.trim();
       const packet = isReview
-        ? buildFeatureStepReviewPacket(lastState, plan.id, plan.currentStepId)
+        ? buildFeatureStepReviewPacket(lastState, plan.id, attempt.stepId, undefined, {
+            verdictOwnership:
+              attemptId &&
+              reviewTaskId &&
+              attempt.stepId &&
+              plan.clarifiedSpec
+                ? {
+                    attemptId,
+                    planId: plan.id,
+                    taskId: reviewTaskId,
+                    stepId: attempt.stepId,
+                    clarifiedSpecRevision: plan.clarifiedSpec.revision
+                  }
+                : undefined
+          })
         : buildFeatureStepImplementationPacket(lastState, plan.id, plan.currentStepId);
       if (!packet.ok) {
         return fail("packet_build_failed", packet.error, {
@@ -562,13 +584,6 @@ export function createFeatureSprintWorkerOrchestration(
         });
       }
 
-      const attempt = getFeatureSprintExecutionAttempt(lastState, attemptId!);
-      if (!attempt) {
-        return fail("attempt_not_found", "Claimed attempt missing after launching persist.", {
-          attemptId,
-          recoveryRecommended: true
-        });
-      }
       const binding = buildAttemptBindingFromAttempt(attempt);
       const profile = attempt.profile;
 

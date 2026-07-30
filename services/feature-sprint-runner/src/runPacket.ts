@@ -781,7 +781,7 @@ export async function runFeatureSprintPacketOnRunner(
       ok: true,
       profile: request.profile,
       runnerMode: mode,
-      outputText: buildMockRunnerOutput(request.profile),
+      outputText: buildMockRunnerOutput(request.profile, request),
       startedAt,
       commandPreview: `mock:${request.profile}`,
       terminationReason: "completed",
