@@ -111,12 +111,13 @@ Atomic writes: temp sibling file → conditional compare-before-replace → `ren
 
 ## Future checkpoints that consume this
 
-1. Typed implementation-result ingestion
-2. Typed review-result ingestion
-3. Durable correction + rereview packet wiring
-4. Autonomy policy + authorized one-action executor
-5. Operator lease + audit
-6. Resumable run-to-terminal loop (`npm run feature-sprint:run`)
+1. Shared worker orchestration extraction (`feature-sprint-worker-orchestration-extraction-v0.1.md`)
+2. Typed implementation-result ingestion
+3. Typed review-result ingestion
+4. Durable correction + rereview packet wiring
+5. Autonomy policy + authorized one-action executor
+6. Operator lease + audit
+7. Resumable run-to-terminal loop (`npm run feature-sprint:run`)
 
 ## UI unchanged
 

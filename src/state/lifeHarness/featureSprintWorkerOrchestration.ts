@@ -1,0 +1,1116 @@
+import {
+  attachFeatureSprintExecutionAttemptResponse,
+  buildAttemptBindingFromAttempt,
+  claimFeatureSprintExecutionAttempt,
+  getFeatureSprintExecutionAttempt,
+  getOpenFeatureSprintExecutionAttemptForPlan,
+  isAmbiguousTransportFailure,
+  linkFeatureSprintExecutionAttemptHistoryRun,
+  markFeatureSprintExecutionAttemptAmbiguous,
+  markFeatureSprintExecutionAttemptLaunching,
+  markFeatureSprintExecutionAttemptRunning
+} from "../../core/featureSprintExecutionAttempt";
+import {
+  beginDurableLaunchGuard,
+  createDurableLaunchMutex,
+  type DurableLaunchMutex
+} from "../../core/featureSprintDurableLaunchGuard";
+import { applyFeatureSprintLegalAction } from "../../core/featureSprintApplyLegalAction";
+import {
+  buildApplyInputFromPresentation,
+  validateFeatureSprintLegalActionTrigger
+} from "../../core/featureSprintManualKernelBridge";
+import {
+  buildFeatureStepImplementationPacket,
+  buildFeatureStepReviewPacket,
+  updateFeatureSprintStep
+} from "../../core/featureSprintOrchestrator";
+import {
+  buildFeatureSprintRunnerExecutionContext,
+  historyAttributionFromExecutionContext
+} from "../../core/featureSprintMap";
+import {
+  applyRecoveredFeatureSprintRunnerStatus,
+  classifyPersistedRecoveredRunnerSuccessReplay,
+  hasPersistedRecoveredRunnerSuccess,
+  hasSucceededRunnerHistory,
+  shouldPreserveRecoveredRunnerSuccess,
+  shouldPreserveSucceededRunnerHistory
+} from "../../core/featureSprintRecoveredRunnerStatus";
+import {
+  canStageReviewOutputOnStep,
+  findPlanStepForDurableReviewAttempt
+} from "../../core/featureSprintReviewAttemptRecovery";
+import {
+  completeFeatureSprintRunnerRun,
+  createFeatureSprintRunnerRun
+} from "../../core/featureSprintRunnerHistory";
+import {
+  buildRunnerProfile,
+  composeImplementationRunnerOutputSummary,
+  isReviewProfile,
+  type FeatureSprintAttemptStatusResponse,
+  type FeatureSprintRunnerAgent,
+  type FeatureSprintRunnerRequest,
+  type FeatureSprintRunnerResponse
+} from "../../core/featureSprintRunner";
+import { getProjectForCard } from "../../core/projectRegistry";
+import { createId, nowIso } from "../../core/ids";
+import type { LifeHarnessData } from "../../core/lifeHarnessData";
+import type { HarnessFeatureSprintExecutionAttempt } from "../../core/types";
+import type {
+  FeatureSprintOrchestrationStatePort,
+  FeatureSprintOrchestrationStatePortCode,
+  FeatureSprintStateMutation,
+  FeatureSprintStatePortFailure
+} from "./featureSprintOrchestrationStatePort";
+
+// Re-export guard types for callers that share the mutex.
+export { createDurableLaunchMutex, beginDurableLaunchGuard };
+export type { DurableLaunchMutex };
+
+export type FeatureSprintWorkerRunnerPort = {
+  run(request: FeatureSprintRunnerRequest): Promise<FeatureSprintRunnerResponse>;
+  getAttemptStatus(attemptId: string): Promise<FeatureSprintAttemptStatusResponse>;
+};
+
+export type FeatureSprintWorkerOrchestrationFailureCode =
+  | "stale_action"
+  | "unsupported_action"
+  | "mutex_held"
+  | "open_attempt_exists"
+  | "claim_rejected"
+  | "claim_persist_failed"
+  | "kernel_apply_failed"
+  | "launching_persist_failed"
+  | "packet_build_failed"
+  | "history_create_failed"
+  | "running_persist_failed"
+  | "runner_rejected"
+  | "transport_ambiguous"
+  | "identity_conflict"
+  | "response_attach_failed"
+  | "history_complete_failed"
+  | "review_stage_failed"
+  | "recovery_persist_failed"
+  | "history_repair_failed"
+  | "session_not_loaded"
+  | "persist_failed"
+  | "attempt_not_found"
+  | "status_waiting"
+  | "status_ambiguous";
+
+export type FeatureSprintWorkerOrchestrationPartial = {
+  attemptId?: string;
+  attemptStatus?: HarnessFeatureSprintExecutionAttempt["status"];
+  historyRunId?: string;
+  runnerTransportMayHaveOccurred: boolean;
+  recoveryRecommended: boolean;
+  statePortCode?: FeatureSprintOrchestrationStatePortCode;
+  response?: FeatureSprintRunnerResponse;
+  responseDurable?: boolean;
+};
+
+export type FeatureSprintWorkerOrchestrationFailure = {
+  ok: false;
+  code: FeatureSprintWorkerOrchestrationFailureCode;
+  message: string;
+} & FeatureSprintWorkerOrchestrationPartial;
+
+export type FeatureSprintWorkerLaunchSuccess = {
+  ok: true;
+  code: "response_received";
+  attemptId: string;
+  historyRunId?: string;
+  attemptStatus: HarnessFeatureSprintExecutionAttempt["status"];
+  response: FeatureSprintRunnerResponse;
+  /** Implementation summary or review output for UI textareas. */
+  outputText?: string;
+  /** When review staging wrote reviewVerdict onto the bound step. */
+  reviewStagedOnStepId?: string;
+  preservedRecoveredSuccess?: boolean;
+  state: LifeHarnessData;
+};
+
+export type FeatureSprintWorkerLaunchResult =
+  | FeatureSprintWorkerLaunchSuccess
+  | FeatureSprintWorkerOrchestrationFailure;
+
+export type FeatureSprintWorkerRecoverSuccess = {
+  ok: true;
+  code: "recovered" | "waiting" | "preserved_success";
+  attemptId: string;
+  attemptStatus: HarnessFeatureSprintExecutionAttempt["status"];
+  response?: FeatureSprintRunnerResponse;
+  outputText?: string;
+  reviewStagedOnStepId?: string;
+  historyRunId?: string;
+  historyRepaired?: boolean;
+  transportLossRepaired?: boolean;
+  historyRepairSkipped?: string;
+  state: LifeHarnessData;
+  message?: string;
+};
+
+export type FeatureSprintWorkerRecoverResult =
+  | FeatureSprintWorkerRecoverSuccess
+  | FeatureSprintWorkerOrchestrationFailure;
+
+export type FeatureSprintWorkerLaunchInput = {
+  planId: string;
+  expectedActionId: string;
+  expectedStateRevision: number;
+  expectedAction: "launch_implementation" | "launch_review";
+  runnerAgent: FeatureSprintRunnerAgent;
+};
+
+export type FeatureSprintWorkerRecoverInput = {
+  planId: string;
+  attemptId: string;
+};
+
+export type CreateFeatureSprintWorkerOrchestrationOptions = {
+  state: FeatureSprintOrchestrationStatePort;
+  runner: FeatureSprintWorkerRunnerPort;
+  mutex?: DurableLaunchMutex;
+  now?: () => Date;
+  createAttemptId?: () => string;
+  audit?: (event: string, detail?: Record<string, unknown>) => void;
+};
+
+export type FeatureSprintWorkerOrchestration = {
+  launch(input: FeatureSprintWorkerLaunchInput): Promise<FeatureSprintWorkerLaunchResult>;
+  recover(input: FeatureSprintWorkerRecoverInput): Promise<FeatureSprintWorkerRecoverResult>;
+};
+
+function fail(
+  code: FeatureSprintWorkerOrchestrationFailureCode,
+  message: string,
+  partial: Partial<FeatureSprintWorkerOrchestrationPartial> = {}
+): FeatureSprintWorkerOrchestrationFailure {
+  return {
+    ok: false,
+    code,
+    message,
+    attemptId: partial.attemptId,
+    attemptStatus: partial.attemptStatus,
+    historyRunId: partial.historyRunId,
+    runnerTransportMayHaveOccurred: partial.runnerTransportMayHaveOccurred ?? false,
+    recoveryRecommended: partial.recoveryRecommended ?? false,
+    statePortCode: partial.statePortCode,
+    response: partial.response,
+    responseDurable: partial.responseDurable
+  };
+}
+
+function attemptSnapshot(
+  state: LifeHarnessData,
+  attemptId: string | undefined
+): Pick<FeatureSprintWorkerOrchestrationPartial, "attemptId" | "attemptStatus" | "historyRunId"> {
+  if (!attemptId) {
+    return {};
+  }
+  const attempt = getFeatureSprintExecutionAttempt(state, attemptId);
+  return {
+    attemptId,
+    attemptStatus: attempt?.status,
+    historyRunId: attempt?.historyRunId
+  };
+}
+
+function normalizeStatePortCode(
+  code: FeatureSprintStatePortFailure["code"]
+): FeatureSprintOrchestrationStatePortCode {
+  if (code === "stale_disk_snapshot") {
+    return "stale_snapshot";
+  }
+  if (code === "mutation_threw") {
+    return "mutation_threw";
+  }
+  if (code === "session_not_loaded" || code === "read_failed") {
+    return "state_unavailable";
+  }
+  return "persist_failed";
+}
+
+function failForStatePort(
+  stageCode: FeatureSprintWorkerOrchestrationFailureCode,
+  portFailure: FeatureSprintStatePortFailure,
+  partial: Partial<FeatureSprintWorkerOrchestrationPartial> = {}
+): FeatureSprintWorkerOrchestrationFailure {
+  return fail(stageCode, portFailure.message, {
+    ...partial,
+    statePortCode: normalizeStatePortCode(portFailure.code)
+  });
+}
+
+function isStatePortFailure(
+  failure: FeatureSprintStatePortFailure
+): boolean {
+  return failure.code !== "mutation_rejected";
+}
+
+function stageReviewOutput(
+  current: LifeHarnessData,
+  attemptId: string,
+  outputText: string
+): FeatureSprintStateMutation<{ reviewStagedOnStepId?: string }> {
+  const attempt = getFeatureSprintExecutionAttempt(current, attemptId);
+  if (!attempt) {
+    return {
+      ok: false as const,
+      code: "review_stage_failed",
+      message: `Execution attempt not found while staging review output: ${attemptId}`
+    };
+  }
+  const located = findPlanStepForDurableReviewAttempt(current, attempt);
+  if (!located.ok) {
+    return { ok: false as const, code: "review_stage_failed", message: located.error };
+  }
+  if (!canStageReviewOutputOnStep(located.step)) {
+    return {
+      ok: true as const,
+      state: current,
+      value: { reviewStagedOnStepId: undefined }
+    };
+  }
+  const staged = updateFeatureSprintStep(current, attempt.planId, located.step.id, {
+    reviewVerdict: outputText
+  });
+  if (!staged.ok) {
+    return { ok: false as const, code: "review_stage_failed", message: staged.error };
+  }
+  return {
+    ok: true as const,
+    state: staged.state,
+    value: { reviewStagedOnStepId: located.step.id }
+  };
+}
+
+function inspectReviewOutputStage(
+  current: LifeHarnessData,
+  attemptId: string,
+  outputText: string
+): "needs_staging" | "already_staged" | "protected" {
+  const attempt = getFeatureSprintExecutionAttempt(current, attemptId);
+  if (!attempt || !isReviewProfile(attempt.profile)) {
+    return "needs_staging";
+  }
+  const located = findPlanStepForDurableReviewAttempt(current, attempt);
+  if (!located.ok) {
+    return "needs_staging";
+  }
+  if (located.step.reviewVerdict === outputText) {
+    return "already_staged";
+  }
+  return canStageReviewOutputOnStep(located.step) ? "needs_staging" : "protected";
+}
+
+export function createFeatureSprintWorkerOrchestration(
+  options: CreateFeatureSprintWorkerOrchestrationOptions
+): FeatureSprintWorkerOrchestration {
+  const mutex = options.mutex ?? createDurableLaunchMutex();
+  const resolveNow = options.now ?? (() => new Date());
+  const createAttemptId = options.createAttemptId ?? (() => createId("fs_attempt"));
+  const audit = options.audit;
+
+  async function launch(
+    input: FeatureSprintWorkerLaunchInput
+  ): Promise<FeatureSprintWorkerLaunchResult> {
+    if (
+      input.expectedAction !== "launch_implementation" &&
+      input.expectedAction !== "launch_review"
+    ) {
+      return fail("unsupported_action", `Unsupported orchestration action: ${input.expectedAction}`);
+    }
+
+    const isReview = input.expectedAction === "launch_review";
+    let attemptId: string | undefined;
+    let historyRunId: string | undefined;
+    let lastState: LifeHarnessData | undefined;
+    let transportMayHaveOccurred = false;
+
+    const guard = beginDurableLaunchGuard({
+      mutex,
+      hasOpenAttempt: () => {
+        // Best-effort pre-check; authoritative open-attempt check happens inside claim mutate.
+        return undefined;
+      }
+    });
+    if (!guard.ok) {
+      return fail(
+        guard.reason === "mutex_held" ? "mutex_held" : "open_attempt_exists",
+        guard.reason === "mutex_held"
+          ? "Durable launch mutex is already held."
+          : `Open execution attempt ${guard.openAttemptId} blocks a new launch.`,
+        { attemptId: guard.openAttemptId, recoveryRecommended: Boolean(guard.openAttemptId) }
+      );
+    }
+
+    try {
+      // 1–2. Validate + claim (persisted)
+      const claimMut = await options.state.mutate((current) => {
+        const validation = validateFeatureSprintLegalActionTrigger(current, {
+          planId: input.planId,
+          actionId: input.expectedActionId,
+          stateRevision: input.expectedStateRevision,
+          expectedAction: input.expectedAction
+        }, resolveNow());
+        if (!validation.ok) {
+          const code =
+            validation.holdReason === "stale_action" || validation.error === "stale_action"
+              ? "stale_action"
+              : "stale_action";
+          return {
+            ok: false,
+            code,
+            message:
+              validation.error === "stale_action" || validation.holdReason === "stale_action"
+                ? "Legal action is stale; reload Next Legal Action before launching."
+                : validation.error
+          };
+        }
+        if (
+          validation.next.action !== "launch_implementation" &&
+          validation.next.action !== "launch_review"
+        ) {
+          return {
+            ok: false,
+            code: "unsupported_action",
+            message: `Kernel requires ${validation.next.action}, not a worker launch.`
+          };
+        }
+
+        const open = getOpenFeatureSprintExecutionAttemptForPlan(current, input.planId);
+        if (open) {
+          return {
+            ok: false,
+            code: "open_attempt_exists",
+            message: `Open execution attempt ${open.attemptId} (${open.status}) blocks a new launch.`
+          };
+        }
+
+        const plan = validation.plan;
+        const profile = buildRunnerProfile(
+          input.runnerAgent,
+          isReview ? "review" : "implementation"
+        );
+        const stepId = plan.currentStepId?.trim();
+        const taskId = validation.next.executionContext?.taskId?.trim();
+        if (isReview && (!taskId || !stepId)) {
+          return {
+            ok: false,
+            code: "claim_rejected",
+            message: "Durable review launch requires task and step identity."
+          };
+        }
+
+        const claimed = claimFeatureSprintExecutionAttempt(current, {
+          planId: input.planId,
+          actionId: validation.next.actionId,
+          stateRevision: validation.next.stateRevision,
+          profile,
+          cardId: plan.cardId,
+          stepId,
+          taskId,
+          phase:
+            validation.next.executionContext?.phase ?? (isReview ? "review" : "implement"),
+          clarifiedSpecRevision: plan.clarifiedSpec?.revision,
+          attemptId: createAttemptId(),
+          now: nowIso()
+        });
+        if (!claimed.ok) {
+          return {
+            ok: false,
+            code: "claim_rejected",
+            message: claimed.error
+          };
+        }
+
+        return {
+          ok: true,
+          state: claimed.state,
+          value: {
+            attempt: claimed.attempt,
+            next: validation.next,
+            plan
+          }
+        };
+      });
+
+      if (!claimMut.ok) {
+        if (isStatePortFailure(claimMut)) {
+          return failForStatePort("claim_persist_failed", claimMut);
+        }
+        const detail = claimMut.detailCode ?? "";
+        if (detail === "stale_action" || claimMut.message.toLowerCase().includes("stale")) {
+          return fail("stale_action", claimMut.message);
+        }
+        if (detail === "open_attempt_exists" || claimMut.message.includes("Open execution")) {
+          return fail("open_attempt_exists", claimMut.message, { recoveryRecommended: true });
+        }
+        if (detail === "unsupported_action") {
+          return fail("unsupported_action", claimMut.message);
+        }
+        if (detail === "claim_rejected") {
+          return fail("claim_rejected", claimMut.message);
+        }
+        return fail("claim_rejected", claimMut.message);
+      }
+
+      lastState = claimMut.state;
+      attemptId = claimMut.value.attempt.attemptId;
+      audit?.("claim_persisted", { attemptId });
+
+      // 3. Kernel apply + launching (persisted together)
+      const launchMut = await options.state.mutate((current) => {
+        const applied = applyFeatureSprintLegalAction(
+          current,
+          buildApplyInputFromPresentation(claimMut.value.next)
+        );
+        if (!applied.ok) {
+          return { ok: false, code: "kernel_apply_failed", message: applied.error };
+        }
+        const launching = markFeatureSprintExecutionAttemptLaunching(
+          applied.state,
+          attemptId!,
+          nowIso()
+        );
+        if (!launching.ok) {
+          return { ok: false, code: "launching_persist_failed", message: launching.error };
+        }
+        return {
+          ok: true,
+          state: launching.state,
+          value: { attempt: launching.attempt }
+        };
+      });
+
+      if (!launchMut.ok) {
+        if (isStatePortFailure(launchMut)) {
+          return failForStatePort("launching_persist_failed", launchMut, {
+            ...attemptSnapshot(lastState!, attemptId),
+            recoveryRecommended: true
+          });
+        }
+        const detail = launchMut.detailCode ?? "";
+        if (detail === "kernel_apply_failed" && attemptId) {
+          await options.state.mutate((current) => {
+            const ambiguous = markFeatureSprintExecutionAttemptAmbiguous(
+              current,
+              attemptId!,
+              launchMut.message
+            );
+            if (!ambiguous.ok) {
+              return { ok: false, code: "persist_failed", message: ambiguous.error };
+            }
+            return { ok: true, state: ambiguous.state, value: null };
+          });
+        }
+        return fail(
+          detail === "launching_persist_failed" ? "launching_persist_failed" : "kernel_apply_failed",
+          launchMut.message,
+          {
+            ...attemptSnapshot(lastState!, attemptId),
+            recoveryRecommended: true
+          }
+        );
+      }
+      lastState = launchMut.state;
+
+      // 4. Build packet/request from authoritative post-apply state
+      const plan = lastState.featureSprintPlans.find((p) => p.id === input.planId);
+      if (!plan) {
+        return fail("packet_build_failed", `Plan not found after launch apply: ${input.planId}`, {
+          ...attemptSnapshot(lastState!, attemptId),
+          recoveryRecommended: true
+        });
+      }
+
+      const project = getProjectForCard(lastState, plan.cardId);
+      const phase = isReview ? ("review" as const) : ("implement" as const);
+      if (!isReview && !project?.repoPath?.trim()) {
+        return fail("packet_build_failed", "Add project repo path before running implementation.", {
+          ...attemptSnapshot(lastState, attemptId),
+          recoveryRecommended: true
+        });
+      }
+
+      const packet = isReview
+        ? buildFeatureStepReviewPacket(lastState, plan.id, plan.currentStepId)
+        : buildFeatureStepImplementationPacket(lastState, plan.id, plan.currentStepId);
+      if (!packet.ok) {
+        return fail("packet_build_failed", packet.error, {
+          ...attemptSnapshot(lastState, attemptId),
+          recoveryRecommended: true
+        });
+      }
+
+      const executionContextResult = buildFeatureSprintRunnerExecutionContext({
+        plan,
+        phase,
+        stepId: plan.currentStepId
+      });
+      if (!executionContextResult.ok) {
+        return fail("packet_build_failed", executionContextResult.error, {
+          ...attemptSnapshot(lastState, attemptId),
+          recoveryRecommended: true
+        });
+      }
+
+      const attempt = getFeatureSprintExecutionAttempt(lastState, attemptId!);
+      if (!attempt) {
+        return fail("attempt_not_found", "Claimed attempt missing after launching persist.", {
+          attemptId,
+          recoveryRecommended: true
+        });
+      }
+      const binding = buildAttemptBindingFromAttempt(attempt);
+      const profile = attempt.profile;
+
+      // 5. History + link + running (persisted together) BEFORE runner POST
+      const runningMut = await options.state.mutate((current) => {
+        const history = createFeatureSprintRunnerRun(current, {
+          profile,
+          cardId: plan.cardId,
+          ...historyAttributionFromExecutionContext(executionContextResult.context),
+          planId: plan.id,
+          stepId: attempt.stepId ?? plan.currentStepId,
+          repoPath: project?.repoPath
+        });
+        if (!history.ok) {
+          return {
+            ok: false,
+            code: "history_create_failed",
+            message: history.error
+          };
+        }
+        const linked = linkFeatureSprintExecutionAttemptHistoryRun(
+          history.state,
+          attemptId!,
+          history.runId,
+          nowIso()
+        );
+        if (!linked.ok) {
+          return { ok: false, code: "running_persist_failed", message: linked.error };
+        }
+        const running = markFeatureSprintExecutionAttemptRunning(
+          linked.state,
+          attemptId!,
+          nowIso()
+        );
+        if (!running.ok) {
+          return { ok: false, code: "running_persist_failed", message: running.error };
+        }
+        return {
+          ok: true,
+          state: running.state,
+          value: { historyRunId: history.runId, attempt: running.attempt }
+        };
+      });
+
+      if (!runningMut.ok) {
+        if (isStatePortFailure(runningMut)) {
+          return failForStatePort("running_persist_failed", runningMut, {
+            ...attemptSnapshot(lastState, attemptId),
+            recoveryRecommended: true
+          });
+        }
+        const detail = runningMut.detailCode;
+        return fail(
+          detail === "history_create_failed" ? "history_create_failed" : "running_persist_failed",
+          runningMut.message,
+          { ...attemptSnapshot(lastState, attemptId), recoveryRecommended: true }
+        );
+      }
+      lastState = runningMut.state;
+      historyRunId = runningMut.value.historyRunId;
+      audit?.("running_persisted", { attemptId, historyRunId });
+
+      // 6. Runner POST with exact attemptId + binding
+      const request: FeatureSprintRunnerRequest = {
+        profile,
+        promptMarkdown: packet.markdown,
+        cardId: plan.cardId,
+        planId: plan.id,
+        stepId: attempt.stepId ?? plan.currentStepId,
+        repoPath: project?.repoPath,
+        executionContext: executionContextResult.context,
+        attemptId: attemptId!,
+        attemptBinding: binding,
+        ...(isReview
+          ? {}
+          : {
+              worktree: { enabled: true },
+              verificationCommands: project?.verificationCommands ?? [],
+              runVerification: Boolean(project?.verificationCommands?.length)
+            })
+      };
+
+      transportMayHaveOccurred = true;
+      const response = await options.runner.run(request);
+      audit?.("runner_response", { attemptId, ok: response.ok });
+
+      if (
+        !response.ok &&
+        typeof response.error === "string" &&
+        /already bound|identity/i.test(response.error)
+      ) {
+        return fail("identity_conflict", response.error, {
+          ...attemptSnapshot(lastState, attemptId),
+          historyRunId,
+          runnerTransportMayHaveOccurred: true,
+          recoveryRecommended: true
+        });
+      }
+
+      // 7. Attach response (preserve recovered success)
+      const attachMut = await options.state.mutate<{
+        attempt: HarnessFeatureSprintExecutionAttempt;
+        preservedRecoveredSuccess: boolean;
+        response: FeatureSprintRunnerResponse;
+      }>((current) => {
+        const existing = getFeatureSprintExecutionAttempt(current, attemptId!);
+        if (shouldPreserveRecoveredRunnerSuccess(existing, response)) {
+          return {
+            ok: true,
+            state: current,
+            value: {
+              attempt: existing!,
+              preservedRecoveredSuccess: true,
+              response: existing!.result ?? response
+            }
+          };
+        }
+        const attached = attachFeatureSprintExecutionAttemptResponse(
+          current,
+          attemptId!,
+          response,
+          { runnerRunId: response.runId }
+        );
+        if (!attached.ok) {
+          return { ok: false, code: "response_attach_failed", message: attached.error };
+        }
+        return {
+          ok: true,
+          state: attached.state,
+          value: {
+            attempt: attached.attempt,
+            preservedRecoveredSuccess: false,
+            response
+          }
+        };
+      });
+
+      if (!attachMut.ok) {
+        const partial = {
+          ...attemptSnapshot(lastState, attemptId),
+          historyRunId,
+          runnerTransportMayHaveOccurred: true,
+          recoveryRecommended: true,
+          response
+        };
+        return isStatePortFailure(attachMut)
+          ? failForStatePort("response_attach_failed", attachMut, partial)
+          : fail("response_attach_failed", attachMut.message, partial);
+      }
+      lastState = attachMut.state;
+      const preserved = attachMut.value.preservedRecoveredSuccess;
+      const effectiveResponse = attachMut.value.response;
+
+      // 8. Complete history synchronously before optional review staging.
+      const completeMut = await options.state.mutate((current) => {
+        let next = current;
+        if (historyRunId) {
+          const existingRun = next.featureSprintRunnerRuns.find((run) => run.id === historyRunId);
+          if (!shouldPreserveSucceededRunnerHistory(existingRun, response)) {
+            const completed = completeFeatureSprintRunnerRun(next, historyRunId, response);
+            if (!completed.ok) {
+              return { ok: false, code: "history_complete_failed", message: completed.error };
+            }
+            next = completed.state;
+          }
+        }
+
+        return {
+          ok: true,
+          state: next,
+          value: null
+        };
+      });
+
+      if (!completeMut.ok) {
+        const partial = {
+          ...attemptSnapshot(attachMut.state, attemptId),
+          historyRunId,
+          runnerTransportMayHaveOccurred: true,
+          recoveryRecommended: true,
+          response: effectiveResponse,
+          responseDurable: true
+        };
+        return isStatePortFailure(completeMut)
+          ? failForStatePort("history_complete_failed", completeMut, partial)
+          : fail("history_complete_failed", completeMut.message, partial);
+      }
+      lastState = completeMut.state;
+
+      let reviewStagedOnStepId: string | undefined;
+      if (
+        isReview &&
+        effectiveResponse.ok &&
+        effectiveResponse.outputText?.trim() &&
+        attemptId
+      ) {
+        const stageMut = await options.state.mutate((current) =>
+          stageReviewOutput(current, attemptId!, effectiveResponse.outputText!.trim())
+        );
+        if (!stageMut.ok) {
+          const partial = {
+            ...attemptSnapshot(lastState, attemptId),
+            historyRunId,
+            runnerTransportMayHaveOccurred: true,
+            recoveryRecommended: false,
+            response: effectiveResponse,
+            responseDurable: true
+          };
+          return isStatePortFailure(stageMut)
+            ? failForStatePort("review_stage_failed", stageMut, partial)
+            : fail("review_stage_failed", stageMut.message, partial);
+        }
+        lastState = stageMut.state;
+        reviewStagedOnStepId = stageMut.value.reviewStagedOnStepId;
+      }
+
+      if (isAmbiguousTransportFailure(response) && !preserved) {
+        return fail("transport_ambiguous", response.error ?? "Transport-ambiguous runner failure.", {
+          ...attemptSnapshot(lastState, attemptId),
+          historyRunId,
+          runnerTransportMayHaveOccurred: true,
+          recoveryRecommended: true,
+          response,
+          responseDurable: true
+        });
+      }
+
+      if (!effectiveResponse.ok && !preserved) {
+        return fail("runner_rejected", effectiveResponse.error ?? "Runner rejected execution.", {
+          ...attemptSnapshot(lastState, attemptId),
+          historyRunId,
+          runnerTransportMayHaveOccurred: true,
+          recoveryRecommended: false,
+          response: effectiveResponse,
+          responseDurable: true
+        });
+      }
+
+      const finalAttempt = getFeatureSprintExecutionAttempt(lastState, attemptId!);
+      const outputText = isReview
+        ? effectiveResponse.outputText
+        : effectiveResponse.ok
+          ? composeImplementationRunnerOutputSummary(effectiveResponse)
+          : undefined;
+
+      return {
+        ok: true,
+        code: "response_received",
+        attemptId: attemptId!,
+        historyRunId,
+        attemptStatus: finalAttempt?.status ?? "response_received",
+        response: effectiveResponse,
+        outputText,
+        reviewStagedOnStepId,
+        preservedRecoveredSuccess: preserved,
+        state: lastState
+      };
+    } finally {
+      guard.release();
+    }
+  }
+
+  async function recover(
+    input: FeatureSprintWorkerRecoverInput
+  ): Promise<FeatureSprintWorkerRecoverResult> {
+    const read = await options.state.read();
+    if (!read.ok) {
+      return failForStatePort(
+        read.code === "session_not_loaded" ? "session_not_loaded" : "recovery_persist_failed",
+        read
+      );
+    }
+
+    const local = getFeatureSprintExecutionAttempt(read.state, input.attemptId);
+    if (!local || local.planId !== input.planId) {
+      return fail("attempt_not_found", `No local attempt ${input.attemptId} for plan ${input.planId}.`);
+    }
+
+    // Status lookup only — never launch.
+    const status = await options.runner.getAttemptStatus(input.attemptId);
+
+    if (status.attemptId !== input.attemptId) {
+      return fail(
+        "identity_conflict",
+        "Runner status attemptId does not match the exact local durable attempt.",
+        {
+          attemptId: input.attemptId,
+          attemptStatus: local.status,
+          historyRunId: local.historyRunId,
+          runnerTransportMayHaveOccurred: false,
+          recoveryRecommended: false
+        }
+      );
+    }
+
+    if (status.status === "identity_conflict" || status.identityConflict) {
+      return fail(
+        "identity_conflict",
+        status.error ?? "Runner identity conflict for this attemptId.",
+        {
+          attemptId: input.attemptId,
+          attemptStatus: local.status,
+          historyRunId: local.historyRunId,
+          runnerTransportMayHaveOccurred: false,
+          recoveryRecommended: false
+        }
+      );
+    }
+
+    if (status.status === "unknown" || status.status === "interrupted") {
+      const linkedHistory = local.historyRunId
+        ? read.state.featureSprintRunnerRuns.find((run) => run.id === local.historyRunId)
+        : undefined;
+      if (hasPersistedRecoveredRunnerSuccess(local)) {
+        return {
+          ok: true,
+          code: "preserved_success",
+          attemptId: input.attemptId,
+          attemptStatus: local.status,
+          response: local.result,
+          outputText: isReviewProfile(local.profile)
+            ? local.result?.outputText
+            : local.result
+              ? composeImplementationRunnerOutputSummary(local.result)
+              : undefined,
+          historyRunId: local.historyRunId,
+          historyRepairSkipped:
+            linkedHistory && !hasSucceededRunnerHistory(linkedHistory)
+              ? "Durable attempt success was preserved; linked history is not succeeded."
+              : undefined,
+          state: read.state,
+          message: `Preserved durable success after runner reported ${status.status}. No provider relaunch.`
+        };
+      }
+
+      const marked = await options.state.mutate((current) => {
+        const ambiguous = markFeatureSprintExecutionAttemptAmbiguous(
+          current,
+          input.attemptId,
+          status.error ??
+            (status.status === "interrupted"
+              ? "Attempt interrupted on runner restart."
+              : "Runner does not know this attemptId.")
+        );
+        if (!ambiguous.ok) {
+          return { ok: false, code: "persist_failed", message: ambiguous.error };
+        }
+        return { ok: true, state: ambiguous.state, value: ambiguous.attempt };
+      });
+      if (!marked.ok) {
+        const partial = {
+          attemptId: input.attemptId,
+          attemptStatus: local.status,
+          recoveryRecommended: true
+        };
+        return isStatePortFailure(marked)
+          ? failForStatePort("recovery_persist_failed", marked, partial)
+          : fail("status_ambiguous", marked.message, partial);
+      }
+      return fail("status_ambiguous", status.error ?? `Attempt status: ${status.status}.`, {
+        attemptId: input.attemptId,
+        attemptStatus: "ambiguous",
+        historyRunId: marked.value.historyRunId,
+        recoveryRecommended: true
+      });
+    }
+
+    if (status.status === "claimed" || status.status === "running") {
+      return {
+        ok: true,
+        code: "waiting",
+        attemptId: input.attemptId,
+        attemptStatus: local.status,
+        historyRunId: local.historyRunId,
+        state: read.state,
+        message: `Attempt status: ${status.status}. No automatic relaunch.`
+      };
+    }
+
+    if ((status.status === "completed" || status.status === "failed") && status.result) {
+      const response = status.result;
+      const replay = classifyPersistedRecoveredRunnerSuccessReplay(
+        read.state,
+        local,
+        response,
+        status.runId
+      );
+      if (replay === "conflict") {
+        return fail(
+          "identity_conflict",
+          "Runner completed result conflicts with the already persisted successful response.",
+          {
+            attemptId: input.attemptId,
+            attemptStatus: local.status,
+            historyRunId: local.historyRunId,
+            runnerTransportMayHaveOccurred: false,
+            recoveryRecommended: false,
+            response
+          }
+        );
+      }
+
+      let recoveredValue = {
+        attempt: local,
+        historyRunId: local.historyRunId,
+        historyRepaired: false,
+        transportLossRepaired: false,
+        historyRepairSkipped: undefined as string | undefined
+      };
+      let authoritativeState = read.state;
+      let stateMutated = false;
+
+      if (replay !== "equivalent" && replay !== "preserve_existing") {
+        const recovered = await options.state.mutate((current) => {
+          const applied = applyRecoveredFeatureSprintRunnerStatus(current, {
+            attemptId: input.attemptId,
+            statusAttemptId: status.attemptId,
+            result: response,
+            runnerRunId: status.runId
+          });
+          if (!applied.ok) {
+            return {
+              ok: false,
+              code: applied.identityConflict ? "identity_conflict" : "history_repair_failed",
+              message: applied.error
+            };
+          }
+
+          return {
+            ok: true,
+            state: applied.state,
+            value: {
+              attempt: applied.attempt,
+              historyRunId: applied.historyRunId,
+              historyRepaired: applied.historyRepaired,
+              transportLossRepaired: applied.transportLossRepaired,
+              historyRepairSkipped: applied.historyRepairSkipped
+            }
+          };
+        });
+
+        if (!recovered.ok) {
+          const partial = {
+            attemptId: input.attemptId,
+            attemptStatus: local.status,
+            historyRunId: local.historyRunId,
+            recoveryRecommended: true,
+            response
+          };
+          if (isStatePortFailure(recovered)) {
+            return failForStatePort("recovery_persist_failed", recovered, partial);
+          }
+          return fail(
+            recovered.detailCode === "identity_conflict"
+              ? "identity_conflict"
+              : "history_repair_failed",
+            recovered.message,
+            partial
+          );
+        }
+
+        recoveredValue = recovered.value;
+        authoritativeState = recovered.state;
+        stateMutated = true;
+      }
+
+      let reviewStagedOnStepId: string | undefined;
+
+      if (
+        response.ok &&
+        isReviewProfile(recoveredValue.attempt.profile) &&
+        response.outputText?.trim()
+      ) {
+        const trimmedOutput = response.outputText.trim();
+        const stageStatus = inspectReviewOutputStage(
+          authoritativeState,
+          input.attemptId,
+          trimmedOutput
+        );
+        if (stageStatus === "already_staged") {
+          reviewStagedOnStepId = recoveredValue.attempt.stepId;
+        } else if (stageStatus === "needs_staging") {
+          const staged = await options.state.mutate((current) =>
+            stageReviewOutput(current, input.attemptId, trimmedOutput)
+          );
+          if (!staged.ok) {
+            const partial = {
+              ...attemptSnapshot(authoritativeState, input.attemptId),
+              runnerTransportMayHaveOccurred: false,
+              recoveryRecommended: false,
+              response,
+              responseDurable: true
+            };
+            return isStatePortFailure(staged)
+              ? failForStatePort("review_stage_failed", staged, partial)
+              : fail("review_stage_failed", staged.message, partial);
+          }
+          authoritativeState = staged.state;
+          reviewStagedOnStepId = staged.value.reviewStagedOnStepId;
+          stateMutated = true;
+        }
+      }
+
+      const outputText = isReviewProfile(recoveredValue.attempt.profile)
+        ? response.outputText
+        : response.ok
+          ? composeImplementationRunnerOutputSummary(response)
+          : undefined;
+
+      return {
+        ok: true,
+        code: stateMutated ? "recovered" : "preserved_success",
+        attemptId: input.attemptId,
+        attemptStatus: recoveredValue.attempt.status,
+        response,
+        outputText,
+        reviewStagedOnStepId,
+        historyRunId: recoveredValue.historyRunId,
+        historyRepaired: recoveredValue.historyRepaired,
+        transportLossRepaired: recoveredValue.transportLossRepaired,
+        historyRepairSkipped: recoveredValue.historyRepairSkipped,
+        state: authoritativeState
+      };
+    }
+
+    return {
+      ok: true,
+      code: "waiting",
+      attemptId: input.attemptId,
+      attemptStatus: local.status,
+      historyRunId: local.historyRunId,
+      state: read.state,
+      message: `Attempt status: ${status.status}. No automatic relaunch.`
+    };
+  }
+
+  return { launch, recover };
+}
+
+/** Default HTTP runner port using the existing runner client. */
+export function createHttpFeatureSprintWorkerRunnerPort(deps: {
+  run: (request: FeatureSprintRunnerRequest) => Promise<FeatureSprintRunnerResponse>;
+  getAttemptStatus: (attemptId: string) => Promise<FeatureSprintAttemptStatusResponse>;
+}): FeatureSprintWorkerRunnerPort {
+  return {
+    run: (request) => deps.run(request),
+    getAttemptStatus: (attemptId) => deps.getAttemptStatus(attemptId)
+  };
+}

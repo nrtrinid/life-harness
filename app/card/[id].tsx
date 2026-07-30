@@ -120,7 +120,6 @@ import {
   getOpenFeatureSprintExecutionAttemptForPlan
 } from "../../src/core/featureSprintExecutionAttempt";
 import {
-  beginDurableLaunchGuard,
   createDurableLaunchMutex
 } from "../../src/core/featureSprintDurableLaunchGuard";
 import {
@@ -129,6 +128,10 @@ import {
   finalizeDurableReviewImportAfterApply,
   findPlanStepForDurableReviewAttempt
 } from "../../src/core/featureSprintReviewAttemptRecovery";
+import {
+  createFeatureSprintWorkerOrchestration,
+  createHttpFeatureSprintWorkerRunnerPort
+} from "../../src/state/lifeHarness/featureSprintWorkerOrchestration";
 import {
   createReviewCycleHandoffCopyHandler,
   resolveReviewCycleHandoffForLegalAction
@@ -403,7 +406,8 @@ export default function CardDetailScreen() {
     addDefaultResumeModulesToPacket,
     patchResumeModule,
     setCardState,
-    setMainQuest
+    setMainQuest,
+    featureSprintOrchestrationStatePort
   } = useLifeHarness();
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [sessionFormOpen, setSessionFormOpen] = useState(false);
@@ -453,6 +457,16 @@ export default function CardDetailScreen() {
   const [isRunningImplementation, setIsRunningImplementation] = useState(false);
   const [isTriggeringKernelAction, setIsTriggeringKernelAction] = useState(false);
   const durableLaunchMutexRef = useRef(createDurableLaunchMutex());
+  const workerOrchestrationRef = useRef(
+    createFeatureSprintWorkerOrchestration({
+      state: featureSprintOrchestrationStatePort,
+      runner: createHttpFeatureSprintWorkerRunnerPort({
+        run: runFeatureSprintPacket,
+        getAttemptStatus: getFeatureSprintAttemptStatus
+      }),
+      mutex: durableLaunchMutexRef.current
+    })
+  );
   const [isAdoptingClarifiedDraft, setIsAdoptingClarifiedDraft] = useState(false);
   const [isApplyingClarificationAnswers, setIsApplyingClarificationAnswers] = useState(false);
   const [clarificationFormError, setClarificationFormError] = useState<string | null>(null);
@@ -1265,95 +1279,55 @@ export default function CardDetailScreen() {
     if (!openExecutionAttempt) {
       return;
     }
-    const status = await getFeatureSprintAttemptStatus(openExecutionAttempt.attemptId);
-    if (status.status === "identity_conflict" || status.identityConflict) {
-      showNotice(
-        "warning",
-        status.error ??
-          "Runner identity conflict for this attemptId. Held closed — history was not mutated."
-      );
-      return;
-    }
-    if (status.status === "unknown") {
-      markFeatureSprintExecutionAttemptAmbiguous(
-        openExecutionAttempt.attemptId,
-        status.error ?? "Runner does not know this attemptId."
-      );
-      showNotice(
-        "warning",
-        "Runner status unknown. Attempt held for human reconciliation — no relaunch."
-      );
-      return;
-    }
-    if (status.status === "interrupted") {
-      markFeatureSprintExecutionAttemptAmbiguous(
-        openExecutionAttempt.attemptId,
-        status.error ?? "Attempt interrupted on runner restart."
-      );
-      showNotice("warning", "Runner reports interrupted attempt. Held — provider was not respawned.");
-      return;
-    }
-    if ((status.status === "completed" || status.status === "failed") && status.result) {
-      const recovered = applyRecoveredFeatureSprintRunnerStatus(
-        openExecutionAttempt.attemptId,
-        status.attemptId,
-        status.result,
-        { runnerRunId: status.runId }
-      );
-      if (!recovered.ok) {
+    const recovered = await workerOrchestrationRef.current.recover({
+      planId: openExecutionAttempt.planId,
+      attemptId: openExecutionAttempt.attemptId
+    });
+
+    if (!recovered.ok) {
+      if (
+        recovered.code === "review_stage_failed" &&
+        recovered.responseDurable &&
+        recovered.response?.ok
+      ) {
+        setReviewImportText(recovered.response.outputText ?? "");
         showNotice(
           "warning",
-          recovered.message ??
-            (recovered.identityConflict
-              ? "Recovered status identity mismatch. History was not mutated."
-              : "Could not attach retrieved result.")
+          `${recovered.message} The recovered runner response and history are saved; no provider relaunch is needed.`
         );
         return;
       }
-      if (status.result.ok) {
-        if (isReviewProfile(openExecutionAttempt.profile)) {
-          setReviewImportText(status.result.outputText ?? "");
-          const output = status.result.outputText?.trim();
-          if (output) {
-            const located = findPlanStepForDurableReviewAttempt(
-              recovered.data ?? lifeHarnessData,
-              openExecutionAttempt
-            );
-            if (!located.ok) {
-              showNotice(
-                "warning",
-                `${located.error} Review textarea was filled for inspection only.`
-              );
-            } else if (canStageReviewOutputOnStep(located.step)) {
-              updateFeatureSprintStep(openExecutionAttempt.planId, located.step.id, {
-                reviewVerdict: output
-              });
-            }
-          }
-        } else {
-          setAgentOutputText(composeImplementationRunnerOutputSummary(status.result));
-        }
-      }
-      // A hung original POST keeps kernel "Working…" / running flags set; clear them once
-      // journaled recovery is attached so later legal actions can trigger.
-      setIsTriggeringKernelAction(false);
-      setIsRunningImplementation(false);
-      setIsRunningReview(false);
-      const kindLabel = isReviewProfile(openExecutionAttempt.profile)
-        ? "review"
-        : "implementation";
-      const noticeText = recovered.transportLossRepaired
-        ? `Recovered journaled ${kindLabel} success after transport loss. Local runner history repaired. No provider relaunch.`
-        : recovered.historyRepairSkipped
-          ? `Retrieved persisted ${kindLabel} runner result for this attempt. ${recovered.historyRepairSkipped} No provider relaunch.`
-          : `Retrieved persisted ${kindLabel} runner result for this attempt. No provider relaunch.`;
-      showNotice("success", noticeText);
+      showNotice("warning", recovered.message);
       return;
     }
-    showNotice(
-      "warning",
-      `Attempt status: ${status.status}. No automatic relaunch. Abandon or wait, then check again.`
-    );
+
+    if (recovered.code === "waiting") {
+      showNotice(
+        "warning",
+        recovered.message ??
+          `Attempt status waiting. No automatic relaunch. Abandon or wait, then check again.`
+      );
+      return;
+    }
+
+    if (recovered.response?.ok) {
+      if (isReviewProfile(openExecutionAttempt.profile)) {
+        setReviewImportText(recovered.outputText ?? recovered.response.outputText ?? "");
+      } else if (recovered.outputText) {
+        setAgentOutputText(recovered.outputText);
+      }
+    }
+
+    setIsTriggeringKernelAction(false);
+    setIsRunningImplementation(false);
+    setIsRunningReview(false);
+    const kindLabel = isReviewProfile(openExecutionAttempt.profile) ? "review" : "implementation";
+    const noticeText = recovered.transportLossRepaired
+      ? `Recovered journaled ${kindLabel} success after transport loss. Local runner history repaired. No provider relaunch.`
+      : recovered.historyRepairSkipped
+        ? `Retrieved persisted ${kindLabel} runner result for this attempt. ${recovered.historyRepairSkipped} No provider relaunch.`
+        : `Retrieved persisted ${kindLabel} runner result for this attempt. No provider relaunch.`;
+    showNotice("success", noticeText);
   }
 
   function handleAbandonOpenExecutionAttempt() {
@@ -1441,111 +1415,121 @@ export default function CardDetailScreen() {
         ) {
           const planIdForLaunch = activeFeatureSprintPlan.id;
           const isReviewLaunch = validation.next.action === "launch_review";
-          const guard = beginDurableLaunchGuard({
-            mutex: durableLaunchMutexRef.current,
-            hasOpenAttempt: () =>
-              getOpenFeatureSprintExecutionAttemptForPlan(
-                // Prefer live provider state (includes prior claims) over render snapshot.
-                {
-                  ...lifeHarnessData,
-                  featureSprintExecutionAttempts:
-                    // useLifeHarness spreads LifeHarnessData; re-read via open helper on latest list
-                    featureSprintExecutionAttempts
-                },
-                planIdForLaunch
-              )
-          });
-          // Re-check against the absolute latest attempts after acquiring the mutex by
-          // consulting the open-attempt helper again with current hook data (state updates
-          // from prior claims are reflected in featureSprintExecutionAttempts).
-          if (!guard.ok) {
-            if (guard.reason === "mutex_held") {
-              return;
-            }
-            showNotice(
-              "warning",
-              `Open execution attempt ${guard.openAttemptId} must be checked, abandoned, or reconciled before a new launch.`
-            );
+
+          if (!ensureRunnerAgentAvailable()) {
             return;
           }
 
+          if (isReviewLaunch) {
+            setIsRunningReview(true);
+          } else {
+            setIsRunningImplementation(true);
+          }
           try {
-            const openAttempt = getOpenFeatureSprintExecutionAttemptForPlan(
-              { ...lifeHarnessData, featureSprintExecutionAttempts },
-              planIdForLaunch
-            );
-            if (openAttempt) {
-              showNotice(
-                "warning",
-                `Open execution attempt ${openAttempt.attemptId} (${openAttempt.status}) must be checked, abandoned, or reconciled before a new launch.`
-              );
-              return;
-            }
+            const launched = await workerOrchestrationRef.current.launch({
+              planId: planIdForLaunch,
+              expectedActionId: validation.next.actionId,
+              expectedStateRevision: validation.next.stateRevision,
+              expectedAction: validation.next.action,
+              runnerAgent
+            });
 
-            const profile = buildRunnerProfile(
-              runnerAgent,
-              isReviewLaunch ? "review" : "implementation"
-            );
-            if (isReviewLaunch) {
-              const reviewTaskId = validation.next.executionContext?.taskId?.trim();
-              const reviewStepId = activeFeatureSprintPlan.currentStepId?.trim();
-              if (!reviewTaskId || !reviewStepId) {
+            if (!launched.ok) {
+              if (launched.code === "mutex_held") {
+                return;
+              }
+              if (launched.code === "runner_rejected" && launched.response) {
                 showNotice(
                   "warning",
-                  "Durable review launch requires task and step identity on the legal action."
+                  `${KERNEL_LAUNCH_INTENT_APPLIED_MESSAGE} ${runnerFailureNotice(launched.response)}`
                 );
                 return;
               }
-            }
-            const claim = claimFeatureSprintExecutionAttempt({
-              planId: planIdForLaunch,
-              actionId: validation.next.actionId,
-              stateRevision: validation.next.stateRevision,
-              profile,
-              cardId,
-              stepId: activeFeatureSprintPlan.currentStepId,
-              taskId: validation.next.executionContext?.taskId,
-              phase:
-                validation.next.executionContext?.phase ??
-                (isReviewLaunch ? "review" : "implement"),
-              clarifiedSpecRevision: activeFeatureSprintPlan.clarifiedSpec?.revision
-            });
-            if (!claim.ok || !claim.attempt) {
-              showNotice("warning", claim.message ?? "Could not claim execution attempt.");
+              if (
+                launched.code === "review_stage_failed" &&
+                launched.responseDurable &&
+                launched.response?.ok
+              ) {
+                setReviewImportText(launched.response.outputText ?? "");
+                if (launched.historyRunId) {
+                  setSelectedRunnerRunId(launched.historyRunId);
+                }
+                showNotice(
+                  "warning",
+                  `${launched.message} The review response and history are saved; no provider relaunch is needed.`
+                );
+                return;
+              }
+              showNotice("warning", launched.message);
               return;
             }
 
-            const applyResult = applyFeatureSprintLegalActionForPlan(
-              buildApplyInputFromPresentation(validation.next)
-            );
-            if (!applyResult.ok || !applyResult.plan || !applyResult.data) {
-              markFeatureSprintExecutionAttemptAmbiguous(
-                claim.attempt.attemptId,
-                applyResult.message ?? "Kernel launch intent failed after claim."
+            if (launched.preservedRecoveredSuccess) {
+              if (isReviewLaunch && launched.outputText) {
+                setReviewImportText(launched.outputText);
+              } else if (launched.outputText) {
+                setAgentOutputText(launched.outputText);
+              }
+              showNotice(
+                "warning",
+                "Original HTTP response was lost, but a recovered journaled result is already attached. No relaunch."
               );
-              showNotice("warning", applyResult.message ?? "Could not record kernel launch intent.");
               return;
             }
 
-            const launching = markFeatureSprintExecutionAttemptLaunching(claim.attempt.attemptId);
-            if (!launching.ok) {
-              showNotice("warning", launching.message ?? "Could not persist launching attempt state.");
+            if (!launched.response.ok) {
+              const prefix = `${KERNEL_LAUNCH_INTENT_APPLIED_MESSAGE} `;
+              showNotice("warning", `${prefix}${runnerFailureNotice(launched.response)}`);
               return;
             }
+
             if (isReviewLaunch) {
-              await handleRunReview(applyResult.plan, applyResult.data, {
-                kernelDelegatedLaunch: true,
-                durableAttempt: claim.attempt
-              });
+              if (launched.outputText) {
+                setReviewImportText(launched.outputText);
+              }
+              if (launched.historyRunId) {
+                setSelectedRunnerRunId(launched.historyRunId);
+              }
+              const fenceNotice = reviewFenceReadinessNotice(launched.outputText ?? "");
+              const degradedJournal =
+                launched.response.journalDurability === "degraded_in_process_only";
+              showNotice(
+                fenceNotice || degradedJournal ? "warning" : "success",
+                degradedJournal
+                  ? "Review finished and the result was saved in the app, but the runner journal file could not be updated. Restart replay may be unavailable; do not relaunch this attempt."
+                  : `Review output ready. Click Import review verdict.${fenceNotice ? ` ${fenceNotice}` : ""}`
+              );
             } else {
-              await handleRunImplementationInWorktree(applyResult.plan, applyResult.data, {
-                kernelDelegatedLaunch: true,
-                durableAttempt: claim.attempt
-              });
+              if (launched.outputText) {
+                setAgentOutputText(launched.outputText);
+              }
+              if (launched.historyRunId) {
+                setSelectedRunnerRunId(launched.historyRunId);
+              }
+              const hasVerifyFailure = launched.response.verificationResults?.some(
+                (row) =>
+                  row.status === "failed" ||
+                  row.status === "timed_out" ||
+                  row.status === "cancelled"
+              );
+              const degradedJournal =
+                launched.response.journalDurability === "degraded_in_process_only";
+              showNotice(
+                degradedJournal ? "warning" : "success",
+                degradedJournal
+                  ? "Implementation finished and the result was saved in the app, but the runner journal file could not be updated. Restart replay may be unavailable; do not relaunch this attempt."
+                  : hasVerifyFailure
+                    ? "Implementation finished. Inspect the expanded run, then Save agent output."
+                    : "Implementation finished. Inspect the expanded run above, then Save agent output."
+              );
             }
             return;
           } finally {
-            guard.release();
+            if (isReviewLaunch) {
+              setIsRunningReview(false);
+            } else {
+              setIsRunningImplementation(false);
+            }
           }
         }
 

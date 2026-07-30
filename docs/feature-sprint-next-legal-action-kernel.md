@@ -20,6 +20,7 @@ Use instead:
 - `applyFeatureSprintLegalAction({ actionId, stateRevision, artifact? })` — typed apply boundary
 - `runMockFeatureSprintKernelLoop(...)` — deterministic mock headless dogfood
 - [`feature-sprint-headless-state-session-v0.1.md`](feature-sprint-headless-state-session-v0.1.md) — Node file-backed session boundary + `npm run feature-sprint:inspect`
+- [`feature-sprint-worker-orchestration-extraction-v0.1.md`](feature-sprint-worker-orchestration-extraction-v0.1.md) — shared durable launch/recovery orchestration over UI + headless state ports
 
 ## Defaults
 

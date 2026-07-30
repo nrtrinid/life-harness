@@ -8,7 +8,8 @@ import type {
 import { isReviewProfile } from "./featureSprintRunner";
 import type {
   HarnessFeatureSprintExecutionAttempt,
-  HarnessFeatureSprintExecutionAttemptStatus
+  HarnessFeatureSprintExecutionAttemptStatus,
+  HarnessFeatureSprintRunnerRun
 } from "./types";
 
 export const MAX_FEATURE_SPRINT_EXECUTION_ATTEMPTS = 40;
@@ -188,6 +189,84 @@ export function markFeatureSprintExecutionAttemptRunning(
     ...existing,
     status: "running",
     launchedAt: existing.launchedAt ?? now,
+    updatedAt: now
+  };
+  return { ok: true, state: replaceAttempt(data, attempt), attempt };
+}
+
+/**
+ * Shared exact-link compatibility between a durable attempt and a runner-history row.
+ * Sparse legacy rows remain compatible when their populated identity fields do not conflict.
+ */
+export function historyConflictsWithFeatureSprintExecutionAttempt(
+  run: HarnessFeatureSprintRunnerRun,
+  attempt: HarnessFeatureSprintExecutionAttempt
+): boolean {
+  if (run.profile !== attempt.profile) {
+    return true;
+  }
+  if (attempt.planId && run.planId && run.planId !== attempt.planId) {
+    return true;
+  }
+  if (attempt.stepId && run.stepId && run.stepId !== attempt.stepId) {
+    return true;
+  }
+  if (attempt.cardId && run.cardId && run.cardId !== attempt.cardId) {
+    return true;
+  }
+  if (attempt.taskId && run.taskId && run.taskId !== attempt.taskId) {
+    return true;
+  }
+  if (attempt.phase && run.mapPhase && run.mapPhase !== attempt.phase) {
+    return true;
+  }
+  return false;
+}
+
+export function isHistoryCompatibleWithFeatureSprintExecutionAttempt(
+  run: HarnessFeatureSprintRunnerRun,
+  attempt: HarnessFeatureSprintExecutionAttempt
+): boolean {
+  return !historyConflictsWithFeatureSprintExecutionAttempt(run, attempt);
+}
+
+/**
+ * Link an exact runner-history row onto a durable attempt before runner POST.
+ * Prefer calling this together with mark-running in one persisted mutation.
+ */
+export function linkFeatureSprintExecutionAttemptHistoryRun(
+  data: LifeHarnessData,
+  attemptId: string,
+  historyRunId: string,
+  now = nowIso()
+): { ok: true; state: LifeHarnessData; attempt: HarnessFeatureSprintExecutionAttempt } | { ok: false; error: string } {
+  const existing = getFeatureSprintExecutionAttempt(data, attemptId);
+  if (!existing) {
+    return { ok: false, error: "Execution attempt not found." };
+  }
+  const trimmed = historyRunId.trim();
+  if (!trimmed) {
+    return { ok: false, error: "historyRunId is required." };
+  }
+  const history = data.featureSprintRunnerRuns.find((run) => run.id === trimmed);
+  if (!history) {
+    return { ok: false, error: `Runner history row not found: ${trimmed}` };
+  }
+  if (!isHistoryCompatibleWithFeatureSprintExecutionAttempt(history, existing)) {
+    return {
+      ok: false,
+      error: `Runner history ${trimmed} is incompatible with attempt ${attemptId}.`
+    };
+  }
+  if (existing.historyRunId && existing.historyRunId !== trimmed) {
+    return {
+      ok: false,
+      error: `Attempt ${attemptId} is already linked to history ${existing.historyRunId}.`
+    };
+  }
+  const attempt: HarnessFeatureSprintExecutionAttempt = {
+    ...existing,
+    historyRunId: trimmed,
     updatedAt: now
   };
   return { ok: true, state: replaceAttempt(data, attempt), attempt };
