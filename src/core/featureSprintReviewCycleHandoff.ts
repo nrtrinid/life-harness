@@ -21,6 +21,25 @@ import type {
 
 export const REVIEW_CYCLE_HANDOFF_PARSER_VERSION = "feature-review-verdict/v1";
 
+export function buildReviewCycleHandoffId(input: {
+  planId: string;
+  taskId: string;
+  stepId: string;
+  clarifiedSpecRevision: number;
+  reviewAttemptId: string;
+  correctionCycle: number;
+}): string {
+  return [
+    "review_cycle",
+    input.planId,
+    input.taskId,
+    input.stepId,
+    input.clarifiedSpecRevision,
+    input.reviewAttemptId,
+    input.correctionCycle
+  ].join(":");
+}
+
 const HANDOFF_REVIEW_ATTEMPT_STATUSES = new Set([
   "response_received",
   "reconciled"
@@ -473,8 +492,21 @@ export function buildReviewCycleHandoffSnapshot(
 
   const implementationAttemptId = resolveOptionalImplementationAttemptId(binding);
   const capturedAt = input.now ?? new Date().toISOString();
+  const currentCycle = getCanonicalCorrectionAttempt(input.task, input.step);
+  if (!currentCycle.ok) {
+    return currentCycle;
+  }
+  const correctionCycle = currentCycle.attempt + 1;
 
   const handoff: HarnessFeatureSprintReviewCycleHandoff = {
+    handoffId: buildReviewCycleHandoffId({
+      planId: input.plan.id,
+      taskId: input.task.id,
+      stepId: input.step.id,
+      clarifiedSpecRevision: frozen.revision,
+      reviewAttemptId: owningReview.attempt.attemptId,
+      correctionCycle
+    }),
     planId: input.plan.id,
     taskId: input.task.id,
     stepId: input.step.id,
@@ -483,6 +515,7 @@ export function buildReviewCycleHandoffSnapshot(
     reviewStatus: "needs_changes",
     reviewVerdict: input.step.reviewVerdict.trim(),
     reviewAttemptId: owningReview.attempt.attemptId,
+    correctionCycle,
     ...(implementationAttemptId ? { implementationAttemptId } : {}),
     ...(input.step.suggestedPrompt?.trim()
       ? { suggestedPrompt: input.step.suggestedPrompt.trim() }
@@ -516,6 +549,21 @@ function formatProofSection(
   }
   if (proof.knownRisks?.length) {
     lines.push("- Known risks:", ...proof.knownRisks.map((item) => `  - ${item}`), "");
+  }
+  if (proof.correctionEvidence) {
+    lines.push(
+      "### Exact correction evidence",
+      `- Correction cycle: ${proof.correctionEvidence.correctionCycle}`,
+      `- Correction attempt: ${proof.correctionEvidence.attemptId}`,
+      `- Prior review attempt: ${proof.correctionEvidence.priorReviewAttemptId}`,
+      "- Findings addressed:",
+      ...proof.correctionEvidence.findingsAddressed.map((item) => `  - ${item}`),
+      "- Unresolved findings:",
+      ...(proof.correctionEvidence.unresolvedFindings.length
+        ? proof.correctionEvidence.unresolvedFindings.map((item) => `  - ${item}`)
+        : ["  - (none reported)"]),
+      ""
+    );
   }
   if (proof.rawOutput?.trim()) {
     lines.push("### Proof raw output", proof.rawOutput.trim(), "");
@@ -610,10 +658,14 @@ export function buildFeatureStepCorrectionHandoffPacket(
       error: "Staged review output without reviewStatus cannot build a correction handoff packet."
     };
   }
-  if (step.reviewStatus !== "needs_changes" || !step.reviewVerdict?.trim()) {
+  const hasLiveVerdict =
+    step.reviewStatus === "needs_changes" && Boolean(step.reviewVerdict?.trim());
+  const snapshot = step.reviewCycleHandoff;
+  if (!hasLiveVerdict && !snapshot) {
     return {
       ok: false,
-      error: "Correction handoff requires a live imported needs_changes review verdict."
+      error:
+        "Correction handoff requires a live imported needs_changes verdict or a persisted review-cycle snapshot."
     };
   }
 
@@ -627,22 +679,71 @@ export function buildFeatureStepCorrectionHandoffPacket(
     return correctionAttempt;
   }
 
-  const binding = {
-    data,
-    planId: frozen.plan.id,
-    taskId: task.id,
-    stepId: step.id,
-    clarifiedSpecRevision: frozen.revision,
-    importedReviewAttemptId: step.importedReviewAttemptId
-  };
-  const owningReview = resolvePersistedImportedReviewOwner(binding);
-  if (!owningReview.ok) {
-    return owningReview;
-  }
-  const implementationAttemptId = resolveOptionalImplementationAttemptId(binding);
-  const parsed = buildParsedFindingsFromLiveNeedsChanges(step);
-  if (!parsed.ok) {
-    return parsed;
+  let reviewAttemptId: string;
+  let implementationAttemptId: string | undefined;
+  let parsedFindings: HarnessFeatureSprintReviewCycleHandoffParsedFindings;
+  let reviewVerdict: string;
+  let originalProof: HarnessFeatureSprintStep["implementationProof"] | undefined;
+  let correctionCycle: number;
+  if (hasLiveVerdict) {
+    const binding = {
+      data,
+      planId: frozen.plan.id,
+      taskId: task.id,
+      stepId: step.id,
+      clarifiedSpecRevision: frozen.revision,
+      importedReviewAttemptId: step.importedReviewAttemptId
+    };
+    const owningReview = resolvePersistedImportedReviewOwner(binding);
+    if (!owningReview.ok) {
+      return owningReview;
+    }
+    const parsed = buildParsedFindingsFromLiveNeedsChanges(step);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    reviewAttemptId = owningReview.attempt.attemptId;
+    implementationAttemptId = resolveOptionalImplementationAttemptId(binding);
+    parsedFindings = parsed.findings;
+    reviewVerdict = step.reviewVerdict!.trim();
+    originalProof = step.implementationProof;
+    correctionCycle = correctionAttempt.attempt + 1;
+  } else {
+    if (
+      !snapshot ||
+      snapshot.planId !== frozen.plan.id ||
+      snapshot.taskId !== task.id ||
+      snapshot.stepId !== step.id ||
+      snapshot.clarifiedSpecRevision !== frozen.revision ||
+      snapshot.reviewStatus !== "needs_changes" ||
+      !snapshot.parsedFindings
+    ) {
+      return { ok: false, error: "Persisted review-cycle handoff is missing or incompatible." };
+    }
+    const bound = validateSnapshotReviewAttemptStillBound(data, snapshot);
+    if (!bound.ok) {
+      return bound;
+    }
+    correctionCycle = snapshot.correctionCycle ?? correctionAttempt.attempt;
+    if (correctionCycle <= 0 || correctionAttempt.attempt !== correctionCycle) {
+      return { ok: false, error: "Persisted review-cycle correction identity is incompatible." };
+    }
+    const expectedHandoffId = buildReviewCycleHandoffId({
+      planId: snapshot.planId,
+      taskId: snapshot.taskId,
+      stepId: snapshot.stepId,
+      clarifiedSpecRevision: snapshot.clarifiedSpecRevision,
+      reviewAttemptId: snapshot.reviewAttemptId,
+      correctionCycle
+    });
+    if (snapshot.handoffId && snapshot.handoffId !== expectedHandoffId) {
+      return { ok: false, error: "Persisted review-cycle handoff identity is incompatible." };
+    }
+    reviewAttemptId = snapshot.reviewAttemptId;
+    implementationAttemptId = snapshot.implementationAttemptId;
+    parsedFindings = snapshot.parsedFindings;
+    reviewVerdict = snapshot.reviewVerdict;
+    originalProof = snapshot.originalImplementationProof;
   }
 
   const localization = step.promptLocalization;
@@ -655,7 +756,7 @@ export function buildFeatureStepCorrectionHandoffPacket(
       stepId: step.id,
       clarifiedSpecRevision: frozen.revision,
       currentStateRevision: resolvePlanStateRevision(frozen.plan),
-      reviewAttemptId: owningReview.attempt.attemptId,
+      reviewAttemptId,
       implementationAttemptId
     }),
     ...formatClarifiedSpecSection(frozen.plan),
@@ -663,7 +764,7 @@ export function buildFeatureStepCorrectionHandoffPacket(
     `- Step title: ${step.title}`,
     `- Step goal: ${step.goal}`,
     `- Task objective: ${task.objective}`,
-    `- Canonical correction attempt counter: ${correctionAttempt.attempt}`,
+    `- Canonical correction cycle: ${correctionCycle}`,
     "",
     ...(localization
       ? [
@@ -683,27 +784,28 @@ export function buildFeatureStepCorrectionHandoffPacket(
     `- Allowed paths: ${(task.scope.allowedPaths ?? []).join(", ") || "(unspecified)"}`,
     `- Forbidden paths: ${(task.scope.forbiddenPaths ?? []).join(", ") || "(none)"}`,
     "",
-    ...formatProofSection("Saved implementation evidence", step.implementationProof),
-    "## Imported review verdict (live)",
+    ...formatProofSection("Saved implementation evidence", originalProof),
+    `## Imported review verdict (${hasLiveVerdict ? "live" : "persisted snapshot"})`,
     `- Status: needs_changes`,
-    `- Owning review attempt: ${owningReview.attempt.attemptId}`,
+    `- Owning review attempt: ${reviewAttemptId}`,
     "",
-    step.reviewVerdict.trim(),
+    reviewVerdict,
     "",
     "## Structured reviewer findings",
-    `- Verdict: ${parsed.findings.verdict}`,
-    ...(parsed.findings.nextPrompt
-      ? [`- Next prompt / corrections requested: ${parsed.findings.nextPrompt}`]
+    `- Verdict: ${parsedFindings.verdict}`,
+    ...(parsedFindings.nextPrompt
+      ? [`- Next prompt / corrections requested: ${parsedFindings.nextPrompt}`]
       : []),
-    ...(parsed.findings.followUps.length
-      ? ["- Follow-ups:", ...parsed.findings.followUps.map((item) => `  - ${item}`)]
+    ...(parsedFindings.followUps.length
+      ? ["- Follow-ups:", ...parsedFindings.followUps.map((item) => `  - ${item}`)]
       : ["- Follow-ups: (none)"]),
-    `- Parser version: ${parsed.findings.parserVersion}`,
+    `- Parser version: ${parsedFindings.parserVersion}`,
     "",
     "## Exact corrections requested",
-    parsed.findings.nextPrompt?.trim() ||
+    parsedFindings.nextPrompt?.trim() ||
+      snapshot?.suggestedPrompt?.trim() ||
       step.suggestedPrompt?.trim() ||
-      parsed.findings.verdict,
+      parsedFindings.verdict,
     "",
     "## Scope exclusions",
     ...(frozen.plan.nonGoals.length
@@ -718,6 +820,32 @@ export function buildFeatureStepCorrectionHandoffPacket(
     "- Do not commit or push.",
     "- Do not open a pull request.",
     "- Keep the correction bounded to the imported findings.",
+    "",
+    "## Required correction result",
+    "Return exactly one ```feature-correction-result fence containing JSON with:",
+    "- findingsAddressed: non-empty string[]",
+    "- filesChanged: non-empty string[]",
+    "- verificationCommands: non-empty string[]",
+    "- verificationResults: non-empty string[]",
+    "- unresolvedFindings: string[] (empty only when truthfully resolved)",
+    `- correctionCycle: ${correctionCycle}`,
+    `- priorReviewAttemptId: ${reviewAttemptId}`,
+    "- attemptId: the exact durable correction attempt ID",
+    `- planId: ${frozen.plan.id}`,
+    `- taskId: ${task.id}`,
+    `- stepId: ${step.id}`,
+    `- clarifiedSpecRevision: ${frozen.revision}`,
+    `- reviewCycleHandoffId: ${
+      snapshot?.handoffId ??
+      buildReviewCycleHandoffId({
+        planId: frozen.plan.id,
+        taskId: task.id,
+        stepId: step.id,
+        clarifiedSpecRevision: frozen.revision,
+        reviewAttemptId,
+        correctionCycle
+      })
+    }`,
     ""
   ];
 
@@ -727,7 +855,20 @@ export function buildFeatureStepCorrectionHandoffPacket(
 export function buildFeatureStepRereviewHandoffPacket(
   data: LifeHarnessData,
   planId: string,
-  stepId?: string
+  stepId?: string,
+  options: {
+    verdictOwnership?: {
+      attemptId: string;
+      planId: string;
+      taskId: string;
+      stepId: string;
+      clarifiedSpecRevision: number;
+      correctionCycle: number;
+      priorReviewAttemptId: string;
+      correctionAttemptId: string;
+      reviewCycleHandoffId: string;
+    };
+  } = {}
 ): FeaturePacketBuildResult {
   const plan = resolvePlan(data, planId);
   const frozen = requireKernelFrozenPlan(plan);
@@ -798,6 +939,49 @@ export function buildFeatureStepRereviewHandoffPacket(
   if (!bound.ok) {
     return bound;
   }
+  const correctionAttemptId = step.implementationProof.sourceAttemptId?.trim();
+  if (options.verdictOwnership) {
+    const durableCorrectionAttempt = correctionAttemptId
+      ? getFeatureSprintExecutionAttempt(data, correctionAttemptId)
+      : undefined;
+    const expectedHandoffId =
+      handoff.handoffId ??
+      buildReviewCycleHandoffId({
+        planId: handoff.planId,
+        taskId: handoff.taskId,
+        stepId: handoff.stepId,
+        clarifiedSpecRevision: handoff.clarifiedSpecRevision,
+        reviewAttemptId: handoff.reviewAttemptId,
+        correctionCycle: correctionAttempt.attempt
+      });
+    if (
+      !durableCorrectionAttempt ||
+      durableCorrectionAttempt.purpose !== "correction" ||
+      durableCorrectionAttempt.planId !== handoff.planId ||
+      durableCorrectionAttempt.taskId !== handoff.taskId ||
+      durableCorrectionAttempt.stepId !== handoff.stepId ||
+      durableCorrectionAttempt.clarifiedSpecRevision !== handoff.clarifiedSpecRevision ||
+      durableCorrectionAttempt.correctionCycle !== correctionAttempt.attempt ||
+      durableCorrectionAttempt.priorReviewAttemptId !== handoff.reviewAttemptId ||
+      durableCorrectionAttempt.reviewCycleHandoffId !== expectedHandoffId ||
+      (handoff.correctionCycle !== undefined &&
+        handoff.correctionCycle !== correctionAttempt.attempt) ||
+      options.verdictOwnership.attemptId.trim() === "" ||
+      options.verdictOwnership.planId !== handoff.planId ||
+      options.verdictOwnership.taskId !== handoff.taskId ||
+      options.verdictOwnership.stepId !== handoff.stepId ||
+      options.verdictOwnership.clarifiedSpecRevision !== handoff.clarifiedSpecRevision ||
+      options.verdictOwnership.correctionAttemptId !== durableCorrectionAttempt.attemptId ||
+      options.verdictOwnership.correctionCycle !== correctionAttempt.attempt ||
+      options.verdictOwnership.priorReviewAttemptId !== handoff.reviewAttemptId ||
+      options.verdictOwnership.reviewCycleHandoffId !== expectedHandoffId
+    ) {
+      return {
+        ok: false,
+        error: "Durable rereview ownership is incompatible with exact correction lineage."
+      };
+    }
+  }
 
   const findings = handoff.parsedFindings;
   const lines: string[] = [
@@ -863,6 +1047,21 @@ export function buildFeatureStepRereviewHandoffPacket(
     "- accepted",
     "- needs_changes",
     "- blocked",
+    "",
+    "## Required fenced verdict block",
+    "```feature-review-verdict",
+    JSON.stringify(
+      {
+        status: "accepted",
+        verdict: "...",
+        nextPrompt: "...",
+        followUps: ["..."],
+        ...(options.verdictOwnership ?? {})
+      },
+      null,
+      2
+    ),
+    "```",
     "",
     ...formatVerifyCommands(step, frozen.plan),
     "## Hard constraints",

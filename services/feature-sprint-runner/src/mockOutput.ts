@@ -85,7 +85,15 @@ ${JSON.stringify(
     planId: request.attemptBinding.planId,
     taskId: request.attemptBinding.taskId,
     stepId: request.attemptBinding.stepId,
-    clarifiedSpecRevision: request.attemptBinding.clarifiedSpecRevision
+    clarifiedSpecRevision: request.attemptBinding.clarifiedSpecRevision,
+    ...(request.attemptBinding.purpose === "rereview"
+      ? {
+          correctionCycle: request.attemptBinding.correctionCycle,
+          priorReviewAttemptId: request.attemptBinding.priorReviewAttemptId,
+          correctionAttemptId: request.attemptBinding.correctionAttemptId,
+          reviewCycleHandoffId: request.attemptBinding.reviewCycleHandoffId
+        }
+      : {})
   },
   null,
   2

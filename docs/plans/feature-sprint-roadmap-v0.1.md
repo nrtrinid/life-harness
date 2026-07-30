@@ -27,8 +27,9 @@ Durable kernel-managed implementation runs now have
 [exact-attempt automatic proof ingestion](../feature-sprint-automatic-implementation-proof-ingestion-v0.1.md).
 Durable reviews now have
 [exact-attempt automatic verdict ingestion](../feature-sprint-automatic-review-verdict-ingestion-v0.1.md).
-Durable correction/rereview and the headless review/correction loop remain
-later, separate checkpoints.
+One durable correction/rereview cycle is now shipped with exact headless
+acceptance coverage. A bounded multi-cycle controller remains a later,
+separate checkpoint.
 
 ---
 
@@ -211,7 +212,7 @@ Project Hub aggregation for feature-building cards
 
 ```text
 Autonomous plan acceptance
-Auto-import / auto-save / auto-advance / auto-cleanup
+Unbounded auto-correction loops / auto-advance / auto-cleanup
 ChatGPT web control from LH
 GitHub integration
 Binding Feature Sprint to local gateway as v0.1 app dependency
@@ -228,4 +229,6 @@ After reading Feature Sprint docs, you should be able to answer:
 
 1. **What changed?** — Typed imports, living spec, proof normalization, spec updates, next-slice adoption (mid-v2).
 2. **What matters?** — Manual gates, separate worker roles, instrumentation over autonomy, provider interchangeability.
-3. **What is the move?** — Ship **`currentSlice` + phase machine**, then risk routing and **Next Handoff** UI.
+3. **What is the move?** — Continue from the shipped
+   [durable one-cycle correction/rereview path](../feature-sprint-durable-correction-rereview-execution-v0.1.md)
+   with an explicitly bounded review/correction loop controller.

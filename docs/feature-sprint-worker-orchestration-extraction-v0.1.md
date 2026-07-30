@@ -102,10 +102,15 @@ Successful durable review launch/recovery similarly invokes
 [automatic review-verdict ingestion](feature-sprint-automatic-review-verdict-ingestion-v0.1.md);
 Review Import remains the audit/recovery control.
 
+Durable correction and targeted rereview now extend this same service. Purpose
+and correction-cycle lineage are optional additions to the existing attempt
+binding. Correction uses the persisted review-cycle snapshot packet; post-proof
+review uses the targeted rereview packet. See
+[durable correction and rereview](feature-sprint-durable-correction-rereview-execution-v0.1.md).
+
 ## Out of scope
 
-- durable correction and rereview execution
-- `launch_correction` / rereview execution
+- automatic second correction cycle or an unbounded review loop
 - autonomy policy
 - operator lease / audit
 - run-to-terminal loop

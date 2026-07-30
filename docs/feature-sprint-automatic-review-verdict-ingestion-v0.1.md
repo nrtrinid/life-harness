@@ -58,6 +58,11 @@ for the existing `launch_correction` snapshot into `reviewCycleHandoff`.
 
 - `accepted` exposes the existing advance/complete/human-acceptance action.
 - `needs_changes` exposes `launch_correction`.
+
+Targeted rereview now reuses this service with exact correction-cycle ownership
+(`correctionCycle`, prior review attempt, correction attempt, and handoff
+identity). See
+[durable correction and rereview](feature-sprint-durable-correction-rereview-execution-v0.1.md).
 - `blocked` retains the existing kernel behavior.
 
 No next action is triggered automatically. Equivalent replay after persisted

@@ -44,9 +44,10 @@ function hasExactDurableImplementationOutput(
   task: HarnessFeatureSprintTask,
   stepId: string | undefined
 ): boolean {
-  if (!stepId || (task.correctionAttempt ?? 0) > 0) {
+  if (!stepId) {
     return false;
   }
+  const correctionCycle = task.correctionAttempt ?? 0;
   const matching = (data.featureSprintExecutionAttempts ?? []).filter((attempt) => {
     if (
       attempt.planId !== plan.id ||
@@ -57,6 +58,14 @@ function hasExactDurableImplementationOutput(
       attempt.phase !== "implement" ||
       attempt.taskId !== task.id ||
       attempt.stepId !== stepId
+    ) {
+      return false;
+    }
+    if (
+      correctionCycle > 0
+        ? attempt.purpose !== "correction" ||
+          attempt.correctionCycle !== correctionCycle
+        : attempt.purpose !== undefined && attempt.purpose !== "implementation"
     ) {
       return false;
     }
@@ -72,7 +81,8 @@ function hasExactDurableImplementationOutput(
     return plan.actionAuditLog?.some(
       (entry) =>
         entry.actionId === attempt.actionId &&
-        entry.action === "launch_implementation" &&
+        entry.action ===
+          (correctionCycle > 0 ? "launch_correction" : "launch_implementation") &&
         entry.result === "applied" &&
         entry.stateRevisionBefore === attempt.stateRevision
     );

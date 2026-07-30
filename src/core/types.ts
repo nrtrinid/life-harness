@@ -1,5 +1,6 @@
 import type {
   FeatureSprintRunnerAgent,
+  FeatureSprintRunnerAttemptBinding,
   FeatureSprintRunnerFailureClass,
   FeatureSprintRunnerModelEvidenceSource,
   FeatureSprintRunnerProfile,
@@ -512,6 +513,21 @@ export type HarnessFeatureSprintStepImplementationProof = {
   sourceRunnerRunId?: string;
   runnerEvidence?: HarnessFeatureSprintStepImplementationProofRunnerEvidence;
   workerOutputEvidence?: HarnessFeatureSprintWorkerOutputEvidence;
+  correctionEvidence?: {
+    findingsAddressed: string[];
+    filesChanged: string[];
+    verificationCommands: string[];
+    verificationResults: string[];
+    unresolvedFindings: string[];
+    correctionCycle: number;
+    attemptId: string;
+    planId: string;
+    taskId: string;
+    stepId: string;
+    clarifiedSpecRevision: number;
+    priorReviewAttemptId: string;
+    reviewCycleHandoffId: string;
+  };
   /** Frozen clarified-spec revision this proof claims to satisfy. */
   frozenSpecRevision?: number;
   createdAt: string;
@@ -532,6 +548,8 @@ export type HarnessFeatureSprintReviewCycleHandoffParsedFindings = {
 };
 
 export type HarnessFeatureSprintReviewCycleHandoff = {
+  /** Deterministic exact identity for this review owner + correction cycle. */
+  handoffId?: string;
   planId: string;
   taskId: string;
   stepId: string;
@@ -546,6 +564,8 @@ export type HarnessFeatureSprintReviewCycleHandoff = {
   reviewVerdict: string;
   /** Required owning durable review attempt for kernel launch_correction snapshots. */
   reviewAttemptId: string;
+  /** Canonical correction cycle launched from this review. */
+  correctionCycle?: number;
   /** Set only when uniquely resolvable; never guessed. */
   implementationAttemptId?: string;
   suggestedPrompt?: string;
@@ -763,6 +783,11 @@ export type HarnessFeatureSprintExecutionAttempt = {
   taskId?: string;
   phase?: string;
   clarifiedSpecRevision?: number;
+  purpose?: FeatureSprintRunnerAttemptBinding["purpose"];
+  correctionCycle?: number;
+  priorReviewAttemptId?: string;
+  correctionAttemptId?: string;
+  reviewCycleHandoffId?: string;
   launchedAt?: string;
   responseReceivedAt?: string;
   reconciledAt?: string;

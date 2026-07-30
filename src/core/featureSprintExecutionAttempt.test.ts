@@ -64,6 +64,24 @@ describe("featureSprintExecutionAttempt", () => {
     expect(binding.clarifiedSpecRevision).toBe(1);
   });
 
+  it("round-trips exact correction-cycle ownership in the runner binding", () => {
+    const claimed = claimFeatureSprintExecutionAttempt(createCleanBootstrapState(), {
+      ...baseClaimInput(),
+      purpose: "correction",
+      correctionCycle: 1,
+      priorReviewAttemptId: "attempt-review-1",
+      reviewCycleHandoffId: "review-cycle-1"
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+    expect(buildAttemptBindingFromAttempt(claimed.attempt)).toMatchObject({
+      purpose: "correction",
+      correctionCycle: 1,
+      priorReviewAttemptId: "attempt-review-1",
+      reviewCycleHandoffId: "review-cycle-1"
+    });
+  });
+
   it("claims before any runner call and blocks duplicate open attempts", () => {
     const state = createCleanBootstrapState();
     const claimed = claimFeatureSprintExecutionAttempt(state, baseClaimInput());

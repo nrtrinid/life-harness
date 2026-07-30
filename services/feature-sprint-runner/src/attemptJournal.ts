@@ -121,7 +121,12 @@ export function bindingsEqual(
     (a.stepId ?? "") === (b.stepId ?? "") &&
     (a.taskId ?? "") === (b.taskId ?? "") &&
     (a.phase ?? "") === (b.phase ?? "") &&
-    (a.clarifiedSpecRevision ?? null) === (b.clarifiedSpecRevision ?? null)
+    (a.clarifiedSpecRevision ?? null) === (b.clarifiedSpecRevision ?? null) &&
+    (a.purpose ?? "") === (b.purpose ?? "") &&
+    (a.correctionCycle ?? null) === (b.correctionCycle ?? null) &&
+    (a.priorReviewAttemptId ?? "") === (b.priorReviewAttemptId ?? "") &&
+    (a.correctionAttemptId ?? "") === (b.correctionAttemptId ?? "") &&
+    (a.reviewCycleHandoffId ?? "") === (b.reviewCycleHandoffId ?? "")
   );
 }
 

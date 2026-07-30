@@ -117,8 +117,10 @@ import {
 } from "../../src/core/featureSprintRunnerClient";
 import {
   buildAttemptBindingFromAttempt,
+  getFeatureSprintExecutionAttempt,
   getOpenFeatureSprintExecutionAttemptForPlan
 } from "../../src/core/featureSprintExecutionAttempt";
+import type { HarnessFeatureSprintNextLegalAction } from "../../src/core/featureSprintTaskContract";
 import {
   createDurableLaunchMutex
 } from "../../src/core/featureSprintDurableLaunchGuard";
@@ -135,6 +137,9 @@ import {
 import {
   createFeatureSprintImplementationProofIngestion
 } from "../../src/state/lifeHarness/featureSprintImplementationProofIngestion";
+import {
+  createFeatureSprintCorrectionProofIngestion
+} from "../../src/state/lifeHarness/featureSprintCorrectionProofIngestion";
 import {
   createFeatureSprintReviewVerdictIngestion
 } from "../../src/state/lifeHarness/featureSprintReviewVerdictIngestion";
@@ -475,6 +480,11 @@ export default function CardDetailScreen() {
   );
   const implementationProofIngestionRef = useRef(
     createFeatureSprintImplementationProofIngestion({
+      state: featureSprintOrchestrationStatePort
+    })
+  );
+  const correctionProofIngestionRef = useRef(
+    createFeatureSprintCorrectionProofIngestion({
       state: featureSprintOrchestrationStatePort
     })
   );
@@ -1312,7 +1322,118 @@ export default function CardDetailScreen() {
     return false;
   }
 
-  async function autoIngestDurableReviewVerdict(planId: string, attemptId: string) {
+  async function launchAndImportTargetedRereview(
+    planId: string,
+    next: HarnessFeatureSprintNextLegalAction
+  ): Promise<boolean> {
+    if (next.action !== "launch_review") {
+      return true;
+    }
+    if (!ensureRunnerAgentAvailable()) {
+      showNotice(
+        "warning",
+        "Correction proof is durable. Targeted rereview is ready when the selected runner is available."
+      );
+      return false;
+    }
+    setIsRunningReview(true);
+    try {
+      const launched = await workerOrchestrationRef.current.launch({
+        planId,
+        expectedActionId: next.actionId,
+        expectedStateRevision: next.stateRevision,
+        expectedAction: "launch_review",
+        runnerAgent
+      });
+      if (!launched.ok) {
+        showNotice(
+          "warning",
+          `Correction proof is durable, but targeted rereview did not finish: ${launched.message} Use the ready Review action to recover.`
+        );
+        return false;
+      }
+      if (launched.outputText) {
+        setReviewImportText(launched.outputText);
+      }
+      if (launched.historyRunId) {
+        setSelectedRunnerRunId(launched.historyRunId);
+      }
+      return autoIngestDurableReviewVerdict(planId, launched.attemptId);
+    } finally {
+      setIsRunningReview(false);
+    }
+  }
+
+  async function autoIngestDurableCorrectionProof(
+    planId: string,
+    attemptId: string
+  ): Promise<boolean> {
+    const ingested = await correctionProofIngestionRef.current.ingest({
+      planId,
+      attemptId
+    });
+    if (!ingested.ok) {
+      showNotice(
+        "warning",
+        `Correction response remains saved, but automatic correction-proof ingestion failed: ${ingested.message} Use Save agent output and Normalize for review as the manual fallback.`
+      );
+      return false;
+    }
+    showNotice(
+      "success",
+      ingested.code === "already_ingested"
+        ? "Correction proof was already saved automatically. Targeted rereview is ready."
+        : "Correction proof saved automatically. Launching targeted rereview."
+    );
+    return launchAndImportTargetedRereview(planId, ingested.next);
+  }
+
+  async function launchBoundedCorrectionCycle(
+    planId: string,
+    next: HarnessFeatureSprintNextLegalAction
+  ): Promise<boolean> {
+    if (next.action !== "launch_correction") {
+      return true;
+    }
+    if (!ensureRunnerAgentAvailable()) {
+      showNotice(
+        "warning",
+        "Review verdict is durable. Correction is ready when the selected runner is available."
+      );
+      return false;
+    }
+    setIsRunningImplementation(true);
+    try {
+      const launched = await workerOrchestrationRef.current.launch({
+        planId,
+        expectedActionId: next.actionId,
+        expectedStateRevision: next.stateRevision,
+        expectedAction: "launch_correction",
+        runnerAgent
+      });
+      if (!launched.ok) {
+        showNotice(
+          "warning",
+          `Review verdict is durable, but correction did not finish: ${launched.message} Use the ready Correction action or Check status; no ambiguous attempt was relaunched.`
+        );
+        return false;
+      }
+      if (launched.outputText) {
+        setAgentOutputText(launched.outputText);
+      }
+      if (launched.historyRunId) {
+        setSelectedRunnerRunId(launched.historyRunId);
+      }
+      return autoIngestDurableCorrectionProof(planId, launched.attemptId);
+    } finally {
+      setIsRunningImplementation(false);
+    }
+  }
+
+  async function autoIngestDurableReviewVerdict(
+    planId: string,
+    attemptId: string
+  ): Promise<boolean> {
     const ingested = await reviewVerdictIngestionRef.current.ingest({
       planId,
       attemptId
@@ -1330,6 +1451,14 @@ export default function CardDetailScreen() {
           ? `Review verdict was already imported automatically. ${outcome}`
           : `Review verdict imported automatically. ${outcome}`
       );
+      const attempt = getFeatureSprintExecutionAttempt(ingested.state, attemptId);
+      if (
+        ingested.classification === "needs_changes" &&
+        attempt?.purpose !== "rereview" &&
+        ingested.next.action === "launch_correction"
+      ) {
+        return launchBoundedCorrectionCycle(planId, ingested.next);
+      }
       return true;
     }
     showNotice(
@@ -1389,10 +1518,17 @@ export default function CardDetailScreen() {
       recovered.response?.ok &&
       isImplementationProfile(openExecutionAttempt.profile)
     ) {
-      await autoIngestDurableImplementationProof(
-        openExecutionAttempt.planId,
-        openExecutionAttempt.attemptId
-      );
+      if (openExecutionAttempt.purpose === "correction") {
+        await autoIngestDurableCorrectionProof(
+          openExecutionAttempt.planId,
+          openExecutionAttempt.attemptId
+        );
+      } else {
+        await autoIngestDurableImplementationProof(
+          openExecutionAttempt.planId,
+          openExecutionAttempt.attemptId
+        );
+      }
       return;
     }
     if (recovered.response?.ok && isReviewProfile(openExecutionAttempt.profile)) {
@@ -1489,13 +1625,15 @@ export default function CardDetailScreen() {
     setIsTriggeringKernelAction(true);
     try {
       if (triggerKind === "launch_worker") {
-        // Durable path: claim-before-launch for implementation and review.
+        // Durable path: claim-before-launch for implementation, correction, and review.
         if (
           validation.next.action === "launch_implementation" ||
-          validation.next.action === "launch_review"
+          validation.next.action === "launch_review" ||
+          validation.next.action === "launch_correction"
         ) {
           const planIdForLaunch = activeFeatureSprintPlan.id;
           const isReviewLaunch = validation.next.action === "launch_review";
+          const isCorrectionLaunch = validation.next.action === "launch_correction";
 
           if (!ensureRunnerAgentAvailable()) {
             return;
@@ -1552,10 +1690,17 @@ export default function CardDetailScreen() {
                 setAgentOutputText(launched.outputText);
               }
               if (!isReviewLaunch) {
-                await autoIngestDurableImplementationProof(
-                  planIdForLaunch,
-                  launched.attemptId
-                );
+                if (isCorrectionLaunch) {
+                  await autoIngestDurableCorrectionProof(
+                    planIdForLaunch,
+                    launched.attemptId
+                  );
+                } else {
+                  await autoIngestDurableImplementationProof(
+                    planIdForLaunch,
+                    launched.attemptId
+                  );
+                }
                 return;
               }
               await autoIngestDurableReviewVerdict(
@@ -1589,10 +1734,17 @@ export default function CardDetailScreen() {
               if (launched.historyRunId) {
                 setSelectedRunnerRunId(launched.historyRunId);
               }
-              await autoIngestDurableImplementationProof(
-                planIdForLaunch,
-                launched.attemptId
-              );
+              if (isCorrectionLaunch) {
+                await autoIngestDurableCorrectionProof(
+                  planIdForLaunch,
+                  launched.attemptId
+                );
+              } else {
+                await autoIngestDurableImplementationProof(
+                  planIdForLaunch,
+                  launched.attemptId
+                );
+              }
             }
             return;
           } finally {
@@ -1612,11 +1764,7 @@ export default function CardDetailScreen() {
           return;
         }
 
-        if (validation.next.action === "launch_correction") {
-          await handleRunImplementationInWorktree(applyResult.plan, applyResult.data, {
-            kernelDelegatedLaunch: true
-          });
-        } else if (validation.next.action === "launch_localization") {
+        if (validation.next.action === "launch_localization") {
           showNotice(
             "warning",
             `${KERNEL_LAUNCH_INTENT_APPLIED_MESSAGE} Use the localization controls below to run the worker.`
