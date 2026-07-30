@@ -27,6 +27,7 @@ import {
 } from "../../core/featureSprintOrchestrator";
 import {
   buildFeatureSprintRunnerExecutionContext,
+  findTaskInFeatureSprintMap,
   historyAttributionFromExecutionContext
 } from "../../core/featureSprintMap";
 import {
@@ -395,8 +396,11 @@ export function createFeatureSprintWorkerOrchestration(
           input.runnerAgent,
           isReview ? "review" : "implementation"
         );
-        const stepId = plan.currentStepId?.trim();
         const taskId = validation.next.executionContext?.taskId?.trim();
+        const stepId =
+          (taskId
+            ? findTaskInFeatureSprintMap(plan.sprintMap, taskId)?.task.linkedStepId
+            : undefined)?.trim() ?? plan.currentStepId?.trim();
         if (isReview && (!taskId || !stepId)) {
           return {
             ok: false,

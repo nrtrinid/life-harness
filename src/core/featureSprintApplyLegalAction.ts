@@ -49,8 +49,10 @@ import type {
   HarnessFeatureSprintMap,
   HarnessFeatureSprintPlan,
   HarnessFeatureSprintStepImplementationProof,
+  HarnessFeatureSprintStepImplementationProofRunnerEvidence,
   HarnessFeatureSprintTask,
-  HarnessFeatureSprintVerificationProofResult
+  HarnessFeatureSprintVerificationProofResult,
+  HarnessFeatureSprintWorkerOutputEvidence
 } from "./types";
 
 const MAX_APPLIED_ACTION_IDS = 64;
@@ -74,6 +76,13 @@ export type ImplementationProofArtifact = {
   verificationResult: HarnessFeatureSprintVerificationProofResult;
   testsRun?: string[];
   knownRisks?: string[];
+  behaviorChanged?: string[];
+  testsNotRun?: string[];
+  suggestedReviewFocus?: string[];
+  sourceAttemptId?: string;
+  sourceRunnerRunId?: string;
+  runnerEvidence?: HarnessFeatureSprintStepImplementationProofRunnerEvidence;
+  workerOutputEvidence?: HarnessFeatureSprintWorkerOutputEvidence;
 };
 
 export type ReviewVerdictArtifact = {
@@ -915,12 +924,16 @@ export function applyFeatureSprintLegalAction(
         const proof: HarnessFeatureSprintStepImplementationProof = {
           rawOutput: artifact.rawOutput,
           filesChanged: artifact.changedFiles,
-          behaviorChanged: [],
+          behaviorChanged: artifact.behaviorChanged ?? [],
           testsRun: artifact.testsRun ?? [],
-          testsNotRun: [],
+          testsNotRun: artifact.testsNotRun ?? [],
           verificationResult: artifact.verificationResult,
           knownRisks: artifact.knownRisks ?? [],
-          suggestedReviewFocus: [],
+          suggestedReviewFocus: artifact.suggestedReviewFocus ?? [],
+          sourceAttemptId: artifact.sourceAttemptId,
+          sourceRunnerRunId: artifact.sourceRunnerRunId,
+          runnerEvidence: artifact.runnerEvidence,
+          workerOutputEvidence: artifact.workerOutputEvidence,
           frozenSpecRevision: artifact.frozenSpecRevision,
           createdAt: timestamp,
           updatedAt: timestamp

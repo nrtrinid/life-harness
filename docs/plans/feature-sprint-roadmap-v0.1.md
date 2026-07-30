@@ -23,6 +23,11 @@ Finish the living-spec loop shape before trust dashboard or parallel lanes:
 
 **Mid-v2 status:** Living spec, handoffs, localization, prompt audit, proof normalizer, spec update, and next-slice adoption are partially or mostly landed. **`currentSlice` + phase machine is the next architectural jump.**
 
+Durable kernel-managed implementation runs now have
+[exact-attempt automatic proof ingestion](../feature-sprint-automatic-implementation-proof-ingestion-v0.1.md).
+Review-verdict ingestion and the headless review/correction loop remain later,
+separate checkpoints.
+
 ---
 
 ## Provider-agnostic worker model
