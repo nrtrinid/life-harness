@@ -98,10 +98,13 @@ implementation/review launch and Check status delegate to the shared service.
 Successful durable implementation launch/recovery now invokes the separate
 [automatic implementation-proof ingestion service](feature-sprint-automatic-implementation-proof-ingestion-v0.1.md);
 Save Agent Output and Normalize Proof remain recovery controls.
+Successful durable review launch/recovery similarly invokes
+[automatic review-verdict ingestion](feature-sprint-automatic-review-verdict-ingestion-v0.1.md);
+Review Import remains the audit/recovery control.
 
 ## Out of scope
 
-- review-verdict ingestion automation
+- durable correction and rereview execution
 - `launch_correction` / rereview execution
 - autonomy policy
 - operator lease / audit

@@ -81,7 +81,7 @@ history before runner invocation, ingests the exact successful response, reloads
 the file, and verifies proof ownership, reconciled attempt, succeeded history,
 `launch_review`, idempotent replay, and one runner spawn.
 
-Review-verdict import remains manual. The next narrow slice is
-`automatic-review-verdict-ingestion-v0.1`; durable correction, rereview,
-autonomy policy, leases, and the `headless-review-correction-loop-v0.1` remain
-later work.
+Automatic review-verdict ingestion is documented in
+[its follow-on slice](feature-sprint-automatic-review-verdict-ingestion-v0.1.md).
+Durable correction, rereview, autonomy policy, leases, and the
+`headless-review-correction-loop-v0.1` remain later work.

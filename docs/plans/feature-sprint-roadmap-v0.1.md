@@ -25,8 +25,10 @@ Finish the living-spec loop shape before trust dashboard or parallel lanes:
 
 Durable kernel-managed implementation runs now have
 [exact-attempt automatic proof ingestion](../feature-sprint-automatic-implementation-proof-ingestion-v0.1.md).
-Review-verdict ingestion and the headless review/correction loop remain later,
-separate checkpoints.
+Durable reviews now have
+[exact-attempt automatic verdict ingestion](../feature-sprint-automatic-review-verdict-ingestion-v0.1.md).
+Durable correction/rereview and the headless review/correction loop remain
+later, separate checkpoints.
 
 ---
 

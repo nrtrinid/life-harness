@@ -18,7 +18,7 @@ import {
 import { seedWebDogfoodStatePreserveAcrossReload } from "./helpers/webSeed";
 
 test.describe("Feature Sprint durable review launch dogfood", () => {
-  test("hang-next transport loss: Check status recovers review, Resume fills import, verdict reconciles", async ({
+  test("hang-next transport loss: Check status recovers review and automatically imports verdict", async ({
     page
   }) => {
     test.setTimeout(420_000);
@@ -110,23 +110,14 @@ test.describe("Feature Sprint durable review launch dogfood", () => {
       .toBe(true);
     await expect(
       page.getByText(
-        "Recovered journaled review success after transport loss. Local runner history repaired. No provider relaunch.",
+        "Review verdict imported automatically. The accepted-review next action is ready.",
         { exact: true }
       )
     ).toBeVisible({ timeout: 30_000 });
 
-    await expect(page.getByText(`${attemptId} · response_received`, { exact: false })).toBeVisible();
+    await expect(page.getByText(`${attemptId} · response_received`, { exact: false })).toHaveCount(0);
     expect(runPostsAfterLaunch).toEqual([]);
     expect((await getRunnerTestMetrics()).spawnCount).toBe(1);
-
-    await page.getByText("Resume apply result", { exact: true }).click();
-    await expect(
-      page.getByText(
-        "Loaded persisted review attempt result into the review import field. Inspect, then Import review verdict. No provider relaunch.",
-        { exact: true }
-      )
-    ).toBeVisible();
-    expect(runPostsAfterLaunch).toEqual([]);
 
     const reviewImport = page.getByTestId("feature-sprint-review-import-input");
     await expect(reviewImport).not.toHaveValue("");
@@ -139,22 +130,11 @@ test.describe("Feature Sprint durable review launch dogfood", () => {
       expect(value.includes("feature-review-verdict")).toBe(false);
     }
 
-    await expect(page.getByText("Action: import_review_verdict", { exact: true })).toBeVisible({
-      timeout: 30_000
-    });
-
-    const importButton = page.getByTestId("feature-sprint-import-review-verdict");
-    await importButton.scrollIntoViewIfNeeded();
-    await importButton.click({ force: true });
-
-    await expect(page.getByText(/Review verdict imported|Imported review verdict/i).first()).toBeVisible({
-      timeout: 30_000
-    });
-
     await expect(page.getByText("Durable review attempt", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Action: advance_task", { exact: true })).toBeVisible({
       timeout: 30_000
     });
+    await expect(page.getByText("Action: import_review_verdict", { exact: true })).toHaveCount(0);
 
     const finalMetrics = await getRunnerTestMetrics();
     expect(finalMetrics.spawnCount).toBe(1);

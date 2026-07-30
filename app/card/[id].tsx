@@ -136,6 +136,9 @@ import {
   createFeatureSprintImplementationProofIngestion
 } from "../../src/state/lifeHarness/featureSprintImplementationProofIngestion";
 import {
+  createFeatureSprintReviewVerdictIngestion
+} from "../../src/state/lifeHarness/featureSprintReviewVerdictIngestion";
+import {
   createReviewCycleHandoffCopyHandler,
   resolveReviewCycleHandoffForLegalAction
 } from "../../src/core/featureSprintReviewCycleHandoff";
@@ -472,6 +475,11 @@ export default function CardDetailScreen() {
   );
   const implementationProofIngestionRef = useRef(
     createFeatureSprintImplementationProofIngestion({
+      state: featureSprintOrchestrationStatePort
+    })
+  );
+  const reviewVerdictIngestionRef = useRef(
+    createFeatureSprintReviewVerdictIngestion({
       state: featureSprintOrchestrationStatePort
     })
   );
@@ -1304,6 +1312,33 @@ export default function CardDetailScreen() {
     return false;
   }
 
+  async function autoIngestDurableReviewVerdict(planId: string, attemptId: string) {
+    const ingested = await reviewVerdictIngestionRef.current.ingest({
+      planId,
+      attemptId
+    });
+    if (ingested.ok) {
+      const outcome =
+        ingested.classification === "needs_changes"
+          ? "Correction launch is ready."
+          : ingested.classification === "blocked"
+            ? "The review hold is ready for inspection."
+            : "The accepted-review next action is ready.";
+      showNotice(
+        "success",
+        ingested.code === "already_ingested"
+          ? `Review verdict was already imported automatically. ${outcome}`
+          : `Review verdict imported automatically. ${outcome}`
+      );
+      return true;
+    }
+    showNotice(
+      "warning",
+      `Review response remains saved, but automatic verdict ingestion failed: ${ingested.message} Use Review Import and Import review verdict as the manual fallback.`
+    );
+    return false;
+  }
+
   async function handleCheckOpenExecutionAttempt() {
     if (!openExecutionAttempt) {
       return;
@@ -1355,6 +1390,13 @@ export default function CardDetailScreen() {
       isImplementationProfile(openExecutionAttempt.profile)
     ) {
       await autoIngestDurableImplementationProof(
+        openExecutionAttempt.planId,
+        openExecutionAttempt.attemptId
+      );
+      return;
+    }
+    if (recovered.response?.ok && isReviewProfile(openExecutionAttempt.profile)) {
+      await autoIngestDurableReviewVerdict(
         openExecutionAttempt.planId,
         openExecutionAttempt.attemptId
       );
@@ -1516,9 +1558,9 @@ export default function CardDetailScreen() {
                 );
                 return;
               }
-              showNotice(
-                "warning",
-                "Original HTTP response was lost, but a recovered journaled result is already attached. No relaunch."
+              await autoIngestDurableReviewVerdict(
+                planIdForLaunch,
+                launched.attemptId
               );
               return;
             }
@@ -1536,14 +1578,9 @@ export default function CardDetailScreen() {
               if (launched.historyRunId) {
                 setSelectedRunnerRunId(launched.historyRunId);
               }
-              const fenceNotice = reviewFenceReadinessNotice(launched.outputText ?? "");
-              const degradedJournal =
-                launched.response.journalDurability === "degraded_in_process_only";
-              showNotice(
-                fenceNotice || degradedJournal ? "warning" : "success",
-                degradedJournal
-                  ? "Review finished and the result was saved in the app, but the runner journal file could not be updated. Restart replay may be unavailable; do not relaunch this attempt."
-                  : `Review output ready. Click Import review verdict.${fenceNotice ? ` ${fenceNotice}` : ""}`
+              await autoIngestDurableReviewVerdict(
+                planIdForLaunch,
+                launched.attemptId
               );
             } else {
               if (launched.outputText) {
