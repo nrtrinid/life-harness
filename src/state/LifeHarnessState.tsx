@@ -177,6 +177,11 @@ import {
   createLifeHarnessPersistenceCoordinator,
   LIFE_HARNESS_AUTOSAVE_DEBOUNCE_MS
 } from "./lifeHarness/persistenceCoordinator";
+import {
+  createFeatureSprintUiOrchestrationStatePort,
+  persistLifeHarnessDataSync
+} from "./lifeHarness/featureSprintUiOrchestrationStatePort";
+import type { FeatureSprintOrchestrationStatePort } from "./lifeHarness/featureSprintOrchestrationStatePort";
 import type {
   CardState,
   DailyState,
@@ -507,6 +512,8 @@ interface LifeHarnessContextValue extends LifeHarnessData {
   runFitFinder: () => Promise<FitFinderResult>;
   setJobSourcePackMode: (mode: JobSourcePack) => void;
   dismissStarterSourceAnnouncement: () => void;
+  /** Browser-safe orchestration state port (persist-before-commit). */
+  featureSprintOrchestrationStatePort: import("./lifeHarness/featureSprintOrchestrationStatePort").FeatureSprintOrchestrationStatePort;
 }
 
 const LifeHarnessContext = createContext<LifeHarnessContextValue | undefined>(undefined);
@@ -1365,6 +1372,24 @@ export function LifeHarnessProvider({ children }: PropsWithChildren) {
     return persistenceCoordinatorRef.current.flushSync(next);
   }, []);
 
+  const featureSprintOrchestrationStatePort = useMemo(
+    (): FeatureSprintOrchestrationStatePort =>
+      createFeatureSprintUiOrchestrationStatePort({
+        getState: () => stateRef.current,
+        persistSync: (next) => {
+          persistenceCoordinatorRef.current.cancelPendingAutosave();
+          return persistLifeHarnessDataSync(next, localStorageAdapter, savePersistedState);
+        },
+        commitState: (next) => {
+          persistenceCoordinatorRef.current.setLatestState(next);
+          stateRef.current = next;
+          dispatch({ type: "state_replaced", state: next });
+        },
+        cancelPendingAutosave: () => persistenceCoordinatorRef.current.cancelPendingAutosave()
+      }),
+    []
+  );
+
   const claimFeatureSprintExecutionAttemptAction = useCallback(
     (input: ClaimFeatureSprintExecutionAttemptInput) => {
       const result = claimFeatureSprintExecutionAttempt(stateRef.current, input);
@@ -1984,7 +2009,8 @@ export function LifeHarnessProvider({ children }: PropsWithChildren) {
       runAllEnabledJobSources,
       runFitFinder,
       setJobSourcePackMode,
-      dismissStarterSourceAnnouncement
+      dismissStarterSourceAnnouncement,
+      featureSprintOrchestrationStatePort
     }),
     [
       state,
@@ -2069,7 +2095,8 @@ export function LifeHarnessProvider({ children }: PropsWithChildren) {
       runAllEnabledJobSources,
       runFitFinder,
       setJobSourcePackMode,
-      dismissStarterSourceAnnouncement
+      dismissStarterSourceAnnouncement,
+      featureSprintOrchestrationStatePort
     ]
   );
 

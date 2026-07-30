@@ -7,6 +7,7 @@ import {
   claimFeatureSprintExecutionAttempt,
   getOpenFeatureSprintExecutionAttemptForAction,
   getOpenFeatureSprintExecutionAttemptForPlan,
+  linkFeatureSprintExecutionAttemptHistoryRun,
   markFeatureSprintExecutionAttemptLaunching,
   reconcileFeatureSprintExecutionAttempt
 } from "./featureSprintExecutionAttempt";
@@ -211,6 +212,113 @@ describe("featureSprintExecutionAttempt", () => {
       return;
     }
     expect(attached.attempt.status).toBe("ambiguous");
+  });
+
+  it("links only an exact compatible runner-history row and preserves unrelated state", () => {
+    const state = createCleanBootstrapState();
+    const claimed = claimFeatureSprintExecutionAttempt(state, {
+      ...baseClaimInput(),
+      attemptId: "attempt-link"
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+
+    const compatibleRun = {
+      id: "history-compatible",
+      profile: "codex_implementation" as const,
+      status: "running" as const,
+      cardId: "card-1",
+      planId: "plan-1",
+      stepId: "step-1",
+      taskId: "task-1",
+      mapPhase: "implement" as const,
+      startedAt: "2026-07-22T12:00:01.000Z",
+      createdAt: "2026-07-22T12:00:01.000Z",
+      updatedAt: "2026-07-22T12:00:01.000Z"
+    };
+    const otherCompatibleRun = { ...compatibleRun, id: "history-other-compatible" };
+    const unrelatedRun = { ...compatibleRun, id: "history-unrelated", planId: "plan-other" };
+    const withHistory = {
+      ...claimed.state,
+      featureSprintRunnerRuns: [compatibleRun, otherCompatibleRun, unrelatedRun]
+    };
+
+    const linked = linkFeatureSprintExecutionAttemptHistoryRun(
+      withHistory,
+      "attempt-link",
+      compatibleRun.id
+    );
+    expect(linked.ok).toBe(true);
+    if (!linked.ok) return;
+    expect(linked.attempt.historyRunId).toBe(compatibleRun.id);
+    expect(linked.state.featureSprintRunnerRuns).toEqual(withHistory.featureSprintRunnerRuns);
+
+    const replay = linkFeatureSprintExecutionAttemptHistoryRun(
+      linked.state,
+      "attempt-link",
+      compatibleRun.id
+    );
+    expect(replay.ok).toBe(true);
+
+    const different = linkFeatureSprintExecutionAttemptHistoryRun(
+      linked.state,
+      "attempt-link",
+      otherCompatibleRun.id
+    );
+    expect(different.ok).toBe(false);
+    expect(
+      linked.state.featureSprintExecutionAttempts?.filter((row) => row.attemptId !== "attempt-link")
+    ).toEqual(
+      withHistory.featureSprintExecutionAttempts?.filter((row) => row.attemptId !== "attempt-link")
+    );
+  });
+
+  it.each([
+    ["missing row", undefined],
+    ["profile mismatch", { profile: "cursor_implementation" as const }],
+    ["plan mismatch", { planId: "plan-other" }],
+    ["card mismatch", { cardId: "card-other" }],
+    ["step mismatch", { stepId: "step-other" }],
+    ["task mismatch", { taskId: "task-other" }],
+    ["phase mismatch", { mapPhase: "review" as const }]
+  ])("rejects history linkage for %s", (_label, override) => {
+    const claimed = claimFeatureSprintExecutionAttempt(createCleanBootstrapState(), {
+      ...baseClaimInput(),
+      attemptId: "attempt-incompatible"
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+
+    const historyId = "history-incompatible";
+    const state = {
+      ...claimed.state,
+      featureSprintRunnerRuns: override
+        ? [
+            {
+              id: historyId,
+              profile: "codex_implementation" as const,
+              status: "running" as const,
+              cardId: "card-1",
+              planId: "plan-1",
+              stepId: "step-1",
+              taskId: "task-1",
+              mapPhase: "implement" as const,
+              startedAt: "2026-07-22T12:00:01.000Z",
+              createdAt: "2026-07-22T12:00:01.000Z",
+              updatedAt: "2026-07-22T12:00:01.000Z",
+              ...override
+            }
+          ]
+        : []
+    };
+    const before = structuredClone(state);
+    const linked = linkFeatureSprintExecutionAttemptHistoryRun(
+      state,
+      "attempt-incompatible",
+      historyId
+    );
+    expect(linked.ok).toBe(false);
+    expect(state).toEqual(before);
   });
 
   it("leaves unrelated plans unaffected", () => {

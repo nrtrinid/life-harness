@@ -1,6 +1,7 @@
 import {
   attachFeatureSprintExecutionAttemptResponse,
   getFeatureSprintExecutionAttempt,
+  historyConflictsWithFeatureSprintExecutionAttempt,
   isAmbiguousTransportFailure
 } from "./featureSprintExecutionAttempt";
 import type {
@@ -45,7 +46,13 @@ export function shouldPreserveRecoveredRunnerSuccess(
   if (!attempt || !isAmbiguousTransportFailure(response)) {
     return false;
   }
-  return attempt.status === "response_received" && attempt.result?.ok === true;
+  return hasPersistedRecoveredRunnerSuccess(attempt);
+}
+
+export function hasPersistedRecoveredRunnerSuccess(
+  attempt: HarnessFeatureSprintExecutionAttempt | undefined
+): boolean {
+  return attempt?.status === "response_received" && attempt.result?.ok === true;
 }
 
 export function shouldPreserveSucceededRunnerHistory(
@@ -55,7 +62,93 @@ export function shouldPreserveSucceededRunnerHistory(
   if (!run || !isAmbiguousTransportFailure(response)) {
     return false;
   }
-  return run.status === "succeeded";
+  return hasSucceededRunnerHistory(run);
+}
+
+export function hasSucceededRunnerHistory(
+  run: HarnessFeatureSprintRunnerRun | undefined
+): boolean {
+  return run?.status === "succeeded";
+}
+
+function canonicalizeRunnerResponseValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeRunnerResponseValue);
+  }
+  if (value && typeof value === "object") {
+    return Object.keys(value as Record<string, unknown>)
+      .sort()
+      .reduce<Record<string, unknown>>((canonical, key) => {
+        const nested = (value as Record<string, unknown>)[key];
+        if (nested !== undefined) {
+          canonical[key] = canonicalizeRunnerResponseValue(nested);
+        }
+        return canonical;
+      }, {});
+  }
+  return value;
+}
+
+/** Canonical structural equality for JSON-safe persisted runner envelopes. */
+export function featureSprintRunnerResponsesEqual(
+  a: FeatureSprintRunnerResponse,
+  b: FeatureSprintRunnerResponse
+): boolean {
+  return (
+    JSON.stringify(canonicalizeRunnerResponseValue(a)) ===
+    JSON.stringify(canonicalizeRunnerResponseValue(b))
+  );
+}
+
+export type PersistedRecoveredRunnerSuccessReplay =
+  | "not_persisted_success"
+  | "equivalent"
+  | "preserve_existing"
+  | "conflict"
+  | "history_repair_required";
+
+/**
+ * Classify a successful status replay before any durable mutation.
+ * Exact no-op replay requires the persisted response plus its exact linked,
+ * compatible, already-succeeded history row.
+ */
+export function classifyPersistedRecoveredRunnerSuccessReplay(
+  data: LifeHarnessData,
+  attempt: HarnessFeatureSprintExecutionAttempt,
+  response: FeatureSprintRunnerResponse,
+  runnerRunId?: string
+): PersistedRecoveredRunnerSuccessReplay {
+  if (!hasPersistedRecoveredRunnerSuccess(attempt)) {
+    return "not_persisted_success";
+  }
+  if (shouldPreserveRecoveredRunnerSuccess(attempt, response)) {
+    return "preserve_existing";
+  }
+
+  const persistedResponse = attempt.result!;
+  const persistedRunnerRunId = attempt.runnerRunId ?? persistedResponse.runId;
+  if (
+    !response.ok ||
+    !featureSprintRunnerResponsesEqual(persistedResponse, response) ||
+    (runnerRunId && persistedRunnerRunId && runnerRunId !== persistedRunnerRunId)
+  ) {
+    return "conflict";
+  }
+
+  if (!attempt.historyRunId) {
+    return "history_repair_required";
+  }
+  const linkedHistory = data.featureSprintRunnerRuns.find(
+    (run) => run.id === attempt.historyRunId
+  );
+  if (
+    !hasSucceededRunnerHistory(linkedHistory) ||
+    !linkedHistory ||
+    historyConflictsWithFeatureSprintExecutionAttempt(linkedHistory, attempt)
+  ) {
+    return "history_repair_required";
+  }
+  return "equivalent";
 }
 
 /**
@@ -68,36 +161,11 @@ export function shouldPreserveSucceededRunnerHistory(
  * Fallback matching: when the attempt constrains a field, the candidate must carry
  * the same value (missing on the row does not match).
  */
-export function historyConflictsWithAttempt(
-  run: HarnessFeatureSprintRunnerRun,
-  attempt: HarnessFeatureSprintExecutionAttempt
-): boolean {
-  if (run.profile !== attempt.profile) {
-    return true;
-  }
-  if (attempt.planId && run.planId && run.planId !== attempt.planId) {
-    return true;
-  }
-  if (attempt.stepId && run.stepId && run.stepId !== attempt.stepId) {
-    return true;
-  }
-  if (attempt.cardId && run.cardId && run.cardId !== attempt.cardId) {
-    return true;
-  }
-  if (attempt.taskId && run.taskId && run.taskId !== attempt.taskId) {
-    return true;
-  }
-  if (attempt.phase && run.mapPhase && run.mapPhase !== attempt.phase) {
-    return true;
-  }
-  return false;
-}
-
 export function isHistoryCompatibleWithAttempt(
   run: HarnessFeatureSprintRunnerRun,
   attempt: HarnessFeatureSprintExecutionAttempt
 ): boolean {
-  return !historyConflictsWithAttempt(run, attempt);
+  return !historyConflictsWithFeatureSprintExecutionAttempt(run, attempt);
 }
 
 function matchesFallbackOperationIdentity(
@@ -157,7 +225,7 @@ export function resolveRunnerHistoryForExecutionAttempt(
   if (attempt.historyRunId) {
     const byId = runs.find((run) => run.id === attempt.historyRunId);
     if (byId) {
-      if (historyConflictsWithAttempt(byId, attempt)) {
+      if (historyConflictsWithFeatureSprintExecutionAttempt(byId, attempt)) {
         return { status: "incompatible_history_run_id" };
       }
       return { status: "found", run: byId, via: "historyRunId" };
@@ -257,6 +325,17 @@ export function applyRecoveredFeatureSprintRunnerStatus(
   }
 
   const result = input.result;
+  if (shouldPreserveRecoveredRunnerSuccess(existing, result)) {
+    return {
+      ok: true,
+      state: data,
+      attempt: existing,
+      historyRunId: existing.historyRunId,
+      historyRepaired: false,
+      historyCreated: false,
+      transportLossRepaired: false
+    };
+  }
   // Identity is validated via statusAttemptId ↔ local attemptId above.
   // Runner result envelopes do not carry attemptBinding; fail-closed on status id mismatch only.
 
