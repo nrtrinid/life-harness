@@ -603,7 +603,13 @@ export function buildImplementationProofArtifactForStep(
       rawOutput: proof.rawOutput,
       verificationResult: proof.verificationResult,
       testsRun: proof.testsRun,
-      knownRisks: proof.knownRisks
+      knownRisks: proof.knownRisks,
+      behaviorChanged: proof.behaviorChanged,
+      testsNotRun: proof.testsNotRun,
+      suggestedReviewFocus: proof.suggestedReviewFocus,
+      sourceRunnerRunId: proof.sourceRunnerRunId,
+      runnerEvidence: proof.runnerEvidence,
+      workerOutputEvidence: proof.workerOutputEvidence
     }
   };
 }

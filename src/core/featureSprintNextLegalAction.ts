@@ -20,6 +20,7 @@ import {
   validateProofAgainstTaskContract,
   type HarnessFeatureSprintNextLegalAction
 } from "./featureSprintTaskContract";
+import { isImplementationProfile } from "./featureSprintRunner";
 import type { LifeHarnessData } from "./lifeHarnessData";
 import type {
   HarnessFeatureSprintHumanHoldReason,
@@ -35,6 +36,48 @@ function nowIso(now?: Date): string {
 
 function findPlan(data: LifeHarnessData, planId: string): HarnessFeatureSprintPlan | undefined {
   return data.featureSprintPlans.find((plan) => plan.id === planId);
+}
+
+function hasExactDurableImplementationOutput(
+  data: LifeHarnessData,
+  plan: HarnessFeatureSprintPlan,
+  task: HarnessFeatureSprintTask,
+  stepId: string | undefined
+): boolean {
+  if (!stepId || (task.correctionAttempt ?? 0) > 0) {
+    return false;
+  }
+  const matching = (data.featureSprintExecutionAttempts ?? []).filter((attempt) => {
+    if (
+      attempt.planId !== plan.id ||
+      attempt.status !== "response_received" ||
+      !attempt.result?.ok ||
+      !isImplementationProfile(attempt.profile) ||
+      attempt.result.profile !== attempt.profile ||
+      attempt.phase !== "implement" ||
+      attempt.taskId !== task.id ||
+      attempt.stepId !== stepId
+    ) {
+      return false;
+    }
+    if (attempt.cardId && attempt.cardId !== plan.cardId) {
+      return false;
+    }
+    if (
+      attempt.clarifiedSpecRevision !== undefined &&
+      attempt.clarifiedSpecRevision !== plan.clarifiedSpec?.revision
+    ) {
+      return false;
+    }
+    return plan.actionAuditLog?.some(
+      (entry) =>
+        entry.actionId === attempt.actionId &&
+        entry.action === "launch_implementation" &&
+        entry.result === "applied" &&
+        entry.stateRevisionBefore === attempt.stateRevision
+    );
+  });
+  return matching.length === 1;
 }
 
 function hold(
@@ -448,6 +491,12 @@ export function getNextFeatureSprintLegalAction(
 
   const task = selected.task;
   const step = linkedStep(plan, task);
+  const durableImplementationOutput = hasExactDurableImplementationOutput(
+    data,
+    plan,
+    task,
+    step?.id
+  );
   const contractResult = buildFeatureSprintTaskContract({ task, frozenSpec: frozen });
   const executability = evaluateKernelTaskExecutability(plan.sprintMap, task);
 
@@ -599,7 +648,8 @@ export function getNextFeatureSprintLegalAction(
     (plan.automationPhase === "implementing" || plan.automationPhase === "reviewing") &&
     !step?.outputSummary &&
     !step?.implementationProof &&
-    !step?.reviewVerdict
+    !step?.reviewVerdict &&
+    !durableImplementationOutput
   ) {
     return hold(plan, {
       holdReason: "missing_evidence",
@@ -667,7 +717,7 @@ export function getNextFeatureSprintLegalAction(
     });
   }
 
-  if (step?.outputSummary && !step.implementationProof) {
+  if ((step?.outputSummary || durableImplementationOutput) && !step?.implementationProof) {
     return actionOf(plan, {
       action: (task.correctionAttempt ?? 0) > 0 ? "save_correction_proof" : "save_implementation_proof",
       reason: "Implementation output exists but proof is not normalized/saved.",

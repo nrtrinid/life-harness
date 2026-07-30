@@ -92,14 +92,16 @@ the recovered result or spawning another provider.
 
 ## UI responsibilities retained
 
-Backroom still owns notices, loading flags, textareas, Save Agent Output,
-Normalize Proof, Import Verdict, Resume, legacy/non-kernel launches, and
-runner-health display. Kernel durable implementation/review launch and Check
-status delegate to the shared service.
+Backroom still owns notices, loading flags, textareas, Import Verdict, Resume,
+legacy/non-kernel launches, and runner-health display. Kernel durable
+implementation/review launch and Check status delegate to the shared service.
+Successful durable implementation launch/recovery now invokes the separate
+[automatic implementation-proof ingestion service](feature-sprint-automatic-implementation-proof-ingestion-v0.1.md);
+Save Agent Output and Normalize Proof remain recovery controls.
 
 ## Out of scope
 
-- proof/verdict ingestion automation
+- review-verdict ingestion automation
 - `launch_correction` / rereview execution
 - autonomy policy
 - operator lease / audit

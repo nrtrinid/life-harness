@@ -507,6 +507,8 @@ export type HarnessFeatureSprintStepImplementationProof = {
   verificationResult: HarnessFeatureSprintVerificationProofResult;
   knownRisks: string[];
   suggestedReviewFocus: string[];
+  /** Exact durable implementation attempt that supplied this proof, when automatic. */
+  sourceAttemptId?: string;
   sourceRunnerRunId?: string;
   runnerEvidence?: HarnessFeatureSprintStepImplementationProofRunnerEvidence;
   workerOutputEvidence?: HarnessFeatureSprintWorkerOutputEvidence;

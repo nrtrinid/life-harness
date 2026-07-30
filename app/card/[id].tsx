@@ -133,6 +133,9 @@ import {
   createHttpFeatureSprintWorkerRunnerPort
 } from "../../src/state/lifeHarness/featureSprintWorkerOrchestration";
 import {
+  createFeatureSprintImplementationProofIngestion
+} from "../../src/state/lifeHarness/featureSprintImplementationProofIngestion";
+import {
   createReviewCycleHandoffCopyHandler,
   resolveReviewCycleHandoffForLegalAction
 } from "../../src/core/featureSprintReviewCycleHandoff";
@@ -465,6 +468,11 @@ export default function CardDetailScreen() {
         getAttemptStatus: getFeatureSprintAttemptStatus
       }),
       mutex: durableLaunchMutexRef.current
+    })
+  );
+  const implementationProofIngestionRef = useRef(
+    createFeatureSprintImplementationProofIngestion({
+      state: featureSprintOrchestrationStatePort
     })
   );
   const [isAdoptingClarifiedDraft, setIsAdoptingClarifiedDraft] = useState(false);
@@ -1275,6 +1283,27 @@ export default function CardDetailScreen() {
     );
   }
 
+  async function autoIngestDurableImplementationProof(planId: string, attemptId: string) {
+    const ingested = await implementationProofIngestionRef.current.ingest({
+      planId,
+      attemptId
+    });
+    if (ingested.ok) {
+      showNotice(
+        "success",
+        ingested.code === "already_ingested"
+          ? "Implementation proof was already saved automatically. Review launch is ready."
+          : "Implementation proof saved automatically. Review launch is ready."
+      );
+      return true;
+    }
+    showNotice(
+      "warning",
+      `Implementation response remains saved, but automatic proof ingestion failed: ${ingested.message} Use Save agent output and Normalize for review as the manual fallback.`
+    );
+    return false;
+  }
+
   async function handleCheckOpenExecutionAttempt() {
     if (!openExecutionAttempt) {
       return;
@@ -1321,6 +1350,16 @@ export default function CardDetailScreen() {
     setIsTriggeringKernelAction(false);
     setIsRunningImplementation(false);
     setIsRunningReview(false);
+    if (
+      recovered.response?.ok &&
+      isImplementationProfile(openExecutionAttempt.profile)
+    ) {
+      await autoIngestDurableImplementationProof(
+        openExecutionAttempt.planId,
+        openExecutionAttempt.attemptId
+      );
+      return;
+    }
     const kindLabel = isReviewProfile(openExecutionAttempt.profile) ? "review" : "implementation";
     const noticeText = recovered.transportLossRepaired
       ? `Recovered journaled ${kindLabel} success after transport loss. Local runner history repaired. No provider relaunch.`
@@ -1470,6 +1509,13 @@ export default function CardDetailScreen() {
               } else if (launched.outputText) {
                 setAgentOutputText(launched.outputText);
               }
+              if (!isReviewLaunch) {
+                await autoIngestDurableImplementationProof(
+                  planIdForLaunch,
+                  launched.attemptId
+                );
+                return;
+              }
               showNotice(
                 "warning",
                 "Original HTTP response was lost, but a recovered journaled result is already attached. No relaunch."
@@ -1506,21 +1552,9 @@ export default function CardDetailScreen() {
               if (launched.historyRunId) {
                 setSelectedRunnerRunId(launched.historyRunId);
               }
-              const hasVerifyFailure = launched.response.verificationResults?.some(
-                (row) =>
-                  row.status === "failed" ||
-                  row.status === "timed_out" ||
-                  row.status === "cancelled"
-              );
-              const degradedJournal =
-                launched.response.journalDurability === "degraded_in_process_only";
-              showNotice(
-                degradedJournal ? "warning" : "success",
-                degradedJournal
-                  ? "Implementation finished and the result was saved in the app, but the runner journal file could not be updated. Restart replay may be unavailable; do not relaunch this attempt."
-                  : hasVerifyFailure
-                    ? "Implementation finished. Inspect the expanded run, then Save agent output."
-                    : "Implementation finished. Inspect the expanded run above, then Save agent output."
+              await autoIngestDurableImplementationProof(
+                planIdForLaunch,
+                launched.attemptId
               );
             }
             return;
