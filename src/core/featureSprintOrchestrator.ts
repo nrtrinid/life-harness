@@ -175,6 +175,10 @@ export type FeatureReviewVerdictImport = {
   taskId?: string;
   stepId?: string;
   clarifiedSpecRevision?: number;
+  correctionCycle?: number;
+  priorReviewAttemptId?: string;
+  correctionAttemptId?: string;
+  reviewCycleHandoffId?: string;
 };
 
 export type FeaturePromptLocalizationImport = {
@@ -1825,6 +1829,22 @@ export function parseFeatureReviewVerdictBlock(text: string): FeatureReviewVerdi
           typeof item.clarifiedSpecRevision === "number" &&
           Number.isFinite(item.clarifiedSpecRevision)
             ? item.clarifiedSpecRevision
+            : undefined,
+        correctionCycle:
+          typeof item.correctionCycle === "number" && Number.isFinite(item.correctionCycle)
+            ? Math.floor(item.correctionCycle)
+            : undefined,
+        priorReviewAttemptId:
+          typeof item.priorReviewAttemptId === "string"
+            ? item.priorReviewAttemptId.trim()
+            : undefined,
+        correctionAttemptId:
+          typeof item.correctionAttemptId === "string"
+            ? item.correctionAttemptId.trim()
+            : undefined,
+        reviewCycleHandoffId:
+          typeof item.reviewCycleHandoffId === "string"
+            ? item.reviewCycleHandoffId.trim()
             : undefined
       };
     } catch {

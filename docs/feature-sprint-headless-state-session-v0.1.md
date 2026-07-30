@@ -118,7 +118,8 @@ Atomic writes: temp sibling file → conditional compare-before-replace → `ren
 1. Shared worker orchestration extraction (`feature-sprint-worker-orchestration-extraction-v0.1.md`)
 2. Typed implementation-result ingestion (shipped; see linked slice doc)
 3. Typed review-result ingestion (shipped)
-4. Durable correction + rereview packet wiring
+4. Durable correction + rereview packet wiring (shipped; see
+   `feature-sprint-durable-correction-rereview-execution-v0.1.md`)
 5. Autonomy policy + authorized one-action executor
 6. Operator lease + audit
 7. Resumable run-to-terminal loop (`npm run feature-sprint:run`)

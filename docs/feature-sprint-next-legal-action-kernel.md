@@ -23,6 +23,7 @@ Use instead:
 - [`feature-sprint-worker-orchestration-extraction-v0.1.md`](feature-sprint-worker-orchestration-extraction-v0.1.md) — shared durable launch/recovery orchestration over UI + headless state ports
 - [`feature-sprint-automatic-implementation-proof-ingestion-v0.1.md`](feature-sprint-automatic-implementation-proof-ingestion-v0.1.md) — exact-attempt structured proof ingestion through the existing kernel transition
 - [`feature-sprint-automatic-review-verdict-ingestion-v0.1.md`](feature-sprint-automatic-review-verdict-ingestion-v0.1.md) — strict exact-attempt verdict import, ownership, reconciliation, and history marking
+- [`feature-sprint-durable-correction-rereview-execution-v0.1.md`](feature-sprint-durable-correction-rereview-execution-v0.1.md) — exact correction-cycle execution, proof ingestion, targeted rereview, and bounded one-cycle composition
 
 ## Defaults
 

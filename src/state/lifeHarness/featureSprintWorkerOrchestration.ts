@@ -43,6 +43,13 @@ import {
   findPlanStepForDurableReviewAttempt
 } from "../../core/featureSprintReviewAttemptRecovery";
 import {
+  buildFeatureStepCorrectionHandoffPacket,
+  buildFeatureStepRereviewHandoffPacket,
+  buildReviewCycleHandoffId,
+  buildReviewCycleHandoffSnapshot,
+  getCanonicalCorrectionAttempt
+} from "../../core/featureSprintReviewCycleHandoff";
+import {
   completeFeatureSprintRunnerRun,
   createFeatureSprintRunnerRun
 } from "../../core/featureSprintRunnerHistory";
@@ -85,6 +92,10 @@ export type FeatureSprintWorkerOrchestrationFailureCode =
   | "kernel_apply_failed"
   | "launching_persist_failed"
   | "packet_build_failed"
+  | "handoff_missing"
+  | "handoff_incompatible"
+  | "correction_proof_missing"
+  | "rereview_packet_build_failed"
   | "history_create_failed"
   | "running_persist_failed"
   | "runner_rejected"
@@ -161,7 +172,7 @@ export type FeatureSprintWorkerLaunchInput = {
   planId: string;
   expectedActionId: string;
   expectedStateRevision: number;
-  expectedAction: "launch_implementation" | "launch_review";
+  expectedAction: "launch_implementation" | "launch_review" | "launch_correction";
   runnerAgent: FeatureSprintRunnerAgent;
 };
 
@@ -320,12 +331,14 @@ export function createFeatureSprintWorkerOrchestration(
   ): Promise<FeatureSprintWorkerLaunchResult> {
     if (
       input.expectedAction !== "launch_implementation" &&
-      input.expectedAction !== "launch_review"
+      input.expectedAction !== "launch_review" &&
+      input.expectedAction !== "launch_correction"
     ) {
       return fail("unsupported_action", `Unsupported orchestration action: ${input.expectedAction}`);
     }
 
     const isReview = input.expectedAction === "launch_review";
+    const isCorrection = input.expectedAction === "launch_correction";
     let attemptId: string | undefined;
     let historyRunId: string | undefined;
     let lastState: LifeHarnessData | undefined;
@@ -373,7 +386,8 @@ export function createFeatureSprintWorkerOrchestration(
         }
         if (
           validation.next.action !== "launch_implementation" &&
-          validation.next.action !== "launch_review"
+          validation.next.action !== "launch_review" &&
+          validation.next.action !== "launch_correction"
         ) {
           return {
             ok: false,
@@ -401,12 +415,98 @@ export function createFeatureSprintWorkerOrchestration(
           (taskId
             ? findTaskInFeatureSprintMap(plan.sprintMap, taskId)?.task.linkedStepId
             : undefined)?.trim() ?? plan.currentStepId?.trim();
-        if (isReview && (!taskId || !stepId)) {
+        if ((isReview || isCorrection) && (!taskId || !stepId)) {
           return {
             ok: false,
             code: "claim_rejected",
-            message: "Durable review launch requires task and step identity."
+            message: "Durable review/correction launch requires task and step identity."
           };
+        }
+        const foundTask = taskId
+          ? findTaskInFeatureSprintMap(plan.sprintMap, taskId)?.task
+          : undefined;
+        const step = stepId ? plan.steps.find((item) => item.id === stepId) : undefined;
+        let purpose: "implementation" | "initial_review" | "correction" | "rereview" =
+          isCorrection ? "correction" : isReview ? "initial_review" : "implementation";
+        let correctionCycle: number | undefined;
+        let priorReviewAttemptId: string | undefined;
+        let correctionAttemptId: string | undefined;
+        let reviewCycleHandoffId: string | undefined;
+
+        if (isCorrection) {
+          if (!foundTask || !step) {
+            return {
+              ok: false,
+              code: "handoff_missing",
+              message: "Correction launch requires an exact task and linked step."
+            };
+          }
+          const snapshot = buildReviewCycleHandoffSnapshot({
+            data: current,
+            plan,
+            task: foundTask,
+            step,
+            now: nowIso()
+          });
+          if (!snapshot.ok) {
+            return {
+              ok: false,
+              code: "handoff_incompatible",
+              message: snapshot.error
+            };
+          }
+          correctionCycle = snapshot.handoff.correctionCycle;
+          priorReviewAttemptId = snapshot.handoff.reviewAttemptId;
+          reviewCycleHandoffId = snapshot.handoff.handoffId;
+        } else if (isReview && foundTask && step) {
+          const cycle = getCanonicalCorrectionAttempt(foundTask, step);
+          if (!cycle.ok) {
+            return { ok: false, code: "handoff_incompatible", message: cycle.error };
+          }
+          if (cycle.attempt > 0) {
+            purpose = "rereview";
+            correctionCycle = cycle.attempt;
+            priorReviewAttemptId = step.reviewCycleHandoff?.reviewAttemptId;
+            correctionAttemptId = step.implementationProof?.sourceAttemptId;
+            reviewCycleHandoffId =
+              step.reviewCycleHandoff?.handoffId ??
+              (step.reviewCycleHandoff && priorReviewAttemptId
+                ? buildReviewCycleHandoffId({
+                    planId: plan.id,
+                    taskId: foundTask.id,
+                    stepId: step.id,
+                    clarifiedSpecRevision: plan.clarifiedSpec?.revision ?? -1,
+                    reviewAttemptId: priorReviewAttemptId,
+                    correctionCycle
+                  })
+                : undefined);
+            const correctionAttempt = correctionAttemptId
+              ? getFeatureSprintExecutionAttempt(current, correctionAttemptId)
+              : undefined;
+            if (!step.implementationProof || !correctionAttemptId) {
+              return {
+                ok: false,
+                code: "correction_proof_missing",
+                message: "Targeted rereview requires exact durable correction proof."
+              };
+            }
+            if (
+              !step.reviewCycleHandoff ||
+              !priorReviewAttemptId ||
+              !reviewCycleHandoffId ||
+              !correctionAttempt ||
+              correctionAttempt.purpose !== "correction" ||
+              correctionAttempt.correctionCycle !== correctionCycle ||
+              correctionAttempt.priorReviewAttemptId !== priorReviewAttemptId ||
+              correctionAttempt.reviewCycleHandoffId !== reviewCycleHandoffId
+            ) {
+              return {
+                ok: false,
+                code: "handoff_incompatible",
+                message: "Targeted rereview correction lineage is incomplete or incompatible."
+              };
+            }
+          }
         }
 
         const claimed = claimFeatureSprintExecutionAttempt(current, {
@@ -420,6 +520,11 @@ export function createFeatureSprintWorkerOrchestration(
           phase:
             validation.next.executionContext?.phase ?? (isReview ? "review" : "implement"),
           clarifiedSpecRevision: plan.clarifiedSpec?.revision,
+          purpose,
+          correctionCycle,
+          priorReviewAttemptId,
+          correctionAttemptId,
+          reviewCycleHandoffId,
           attemptId: createAttemptId(),
           now: nowIso()
         });
@@ -548,8 +653,59 @@ export function createFeatureSprintWorkerOrchestration(
         });
       }
       const reviewTaskId = attempt.taskId?.trim();
-      const packet = isReview
-        ? buildFeatureStepReviewPacket(lastState, plan.id, attempt.stepId, undefined, {
+      if (isCorrection) {
+        const correctionStep = attempt.stepId
+          ? plan.steps.find((item) => item.id === attempt.stepId)
+          : undefined;
+        const handoff = correctionStep?.reviewCycleHandoff;
+        if (
+          !handoff ||
+          handoff.handoffId !== attempt.reviewCycleHandoffId ||
+          handoff.reviewAttemptId !== attempt.priorReviewAttemptId ||
+          handoff.correctionCycle !== attempt.correctionCycle ||
+          handoff.planId !== attempt.planId ||
+          handoff.taskId !== attempt.taskId ||
+          handoff.stepId !== attempt.stepId ||
+          handoff.clarifiedSpecRevision !== attempt.clarifiedSpecRevision
+        ) {
+          return fail(
+            handoff ? "handoff_incompatible" : "handoff_missing",
+            "Persisted correction handoff does not exactly match the durable correction claim.",
+            {
+              ...attemptSnapshot(lastState, attemptId),
+              recoveryRecommended: true
+            }
+          );
+        }
+      }
+      const packet = isCorrection
+        ? buildFeatureStepCorrectionHandoffPacket(lastState, plan.id, attempt.stepId)
+        : isReview && attempt.purpose === "rereview"
+          ? buildFeatureStepRereviewHandoffPacket(lastState, plan.id, attempt.stepId, {
+              verdictOwnership:
+                attemptId &&
+                attempt.taskId &&
+                attempt.stepId &&
+                attempt.clarifiedSpecRevision !== undefined &&
+                attempt.correctionCycle &&
+                attempt.priorReviewAttemptId &&
+                attempt.correctionAttemptId &&
+                attempt.reviewCycleHandoffId
+                  ? {
+                      attemptId,
+                      planId: plan.id,
+                      taskId: attempt.taskId,
+                      stepId: attempt.stepId,
+                      clarifiedSpecRevision: attempt.clarifiedSpecRevision,
+                      correctionCycle: attempt.correctionCycle,
+                      priorReviewAttemptId: attempt.priorReviewAttemptId,
+                      correctionAttemptId: attempt.correctionAttemptId,
+                      reviewCycleHandoffId: attempt.reviewCycleHandoffId
+                    }
+                  : undefined
+            })
+          : isReview
+            ? buildFeatureStepReviewPacket(lastState, plan.id, attempt.stepId, undefined, {
             verdictOwnership:
               attemptId &&
               reviewTaskId &&
@@ -564,18 +720,28 @@ export function createFeatureSprintWorkerOrchestration(
                   }
                 : undefined
           })
-        : buildFeatureStepImplementationPacket(lastState, plan.id, plan.currentStepId);
+            : buildFeatureStepImplementationPacket(lastState, plan.id, plan.currentStepId);
       if (!packet.ok) {
-        return fail("packet_build_failed", packet.error, {
+        return fail(
+          isCorrection
+            ? /missing/i.test(packet.error)
+              ? "handoff_missing"
+              : "handoff_incompatible"
+            : attempt.purpose === "rereview"
+              ? "rereview_packet_build_failed"
+              : "packet_build_failed",
+          packet.error,
+          {
           ...attemptSnapshot(lastState, attemptId),
           recoveryRecommended: true
-        });
+          }
+        );
       }
 
       const executionContextResult = buildFeatureSprintRunnerExecutionContext({
         plan,
         phase,
-        stepId: plan.currentStepId
+        stepId: attempt.stepId ?? plan.currentStepId
       });
       if (!executionContextResult.ok) {
         return fail("packet_build_failed", executionContextResult.error, {

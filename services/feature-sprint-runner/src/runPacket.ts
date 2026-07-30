@@ -602,12 +602,45 @@ async function runMockImplementation(
   ].join("\n");
   await writeFile(markerPath, markerBody, "utf8");
 
-  const outputText = [
-    "Mock implementation completed inside an isolated worktree.",
-    "",
-    `Wrote ${MOCK_IMPLEMENTATION_MARKER}.`,
-    "Inspect the worktree diff before saving agent output or running review."
-  ].join("\n");
+  const correctionBinding =
+    request.attemptId && request.attemptBinding?.purpose === "correction"
+      ? request.attemptBinding
+      : undefined;
+  const outputText = correctionBinding
+    ? [
+        "Mock correction completed inside an isolated worktree.",
+        "",
+        "```feature-correction-result",
+        JSON.stringify(
+          {
+            findingsAddressed: ["Resolved the exact imported mock review finding."],
+            filesChanged: [MOCK_IMPLEMENTATION_MARKER],
+            verificationCommands:
+              request.verificationCommands?.length
+                ? request.verificationCommands
+                : ["node --version"],
+            verificationResults: ["Durable runner verification metadata is authoritative."],
+            unresolvedFindings: [],
+            correctionCycle: correctionBinding.correctionCycle,
+            attemptId: request.attemptId,
+            planId: correctionBinding.planId,
+            taskId: correctionBinding.taskId,
+            stepId: correctionBinding.stepId,
+            clarifiedSpecRevision: correctionBinding.clarifiedSpecRevision,
+            priorReviewAttemptId: correctionBinding.priorReviewAttemptId,
+            reviewCycleHandoffId: correctionBinding.reviewCycleHandoffId
+          },
+          null,
+          2
+        ),
+        "```"
+      ].join("\n")
+    : [
+        "Mock implementation completed inside an isolated worktree.",
+        "",
+        `Wrote ${MOCK_IMPLEMENTATION_MARKER}.`,
+        "Inspect the worktree diff before saving agent output or running review."
+      ].join("\n");
 
   return attachImplementationMetadata(
     request,

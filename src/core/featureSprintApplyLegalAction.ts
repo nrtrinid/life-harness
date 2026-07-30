@@ -83,6 +83,7 @@ export type ImplementationProofArtifact = {
   sourceRunnerRunId?: string;
   runnerEvidence?: HarnessFeatureSprintStepImplementationProofRunnerEvidence;
   workerOutputEvidence?: HarnessFeatureSprintWorkerOutputEvidence;
+  correctionEvidence?: HarnessFeatureSprintStepImplementationProof["correctionEvidence"];
 };
 
 export type ReviewVerdictArtifact = {
@@ -934,6 +935,7 @@ export function applyFeatureSprintLegalAction(
           sourceRunnerRunId: artifact.sourceRunnerRunId,
           runnerEvidence: artifact.runnerEvidence,
           workerOutputEvidence: artifact.workerOutputEvidence,
+          correctionEvidence: artifact.correctionEvidence,
           frozenSpecRevision: artifact.frozenSpecRevision,
           createdAt: timestamp,
           updatedAt: timestamp
@@ -1151,6 +1153,10 @@ export function applyFeatureSprintLegalAction(
         // Persist exact durable owner when present; legacy omit-ID imports must not fabricate one.
         nextPlan = {
           ...nextPlan,
+          executionTarget:
+            nextPlan.executionTarget && nextPlan.latestReviewStatus === "needs_changes"
+              ? { ...nextPlan.executionTarget, phase: "implement" }
+              : nextPlan.executionTarget,
           stateRevision,
           updatedAt: timestamp,
           steps: nextPlan.steps.map((step) => {

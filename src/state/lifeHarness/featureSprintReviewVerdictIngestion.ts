@@ -360,6 +360,71 @@ function prepare(
   }
   const parsed = parsedResult.parsed;
   const classification = parsed.status as Exclude<HarnessFeatureSprintReviewStatus, "pending">;
+  if (attempt.purpose === "rereview") {
+    const handoff = step.reviewCycleHandoff;
+    const correctionAttempt = attempt.correctionAttemptId
+      ? getFeatureSprintExecutionAttempt(data, attempt.correctionAttemptId)
+      : undefined;
+    if (
+      !attempt.correctionCycle ||
+      !attempt.priorReviewAttemptId ||
+      !attempt.correctionAttemptId ||
+      !attempt.reviewCycleHandoffId ||
+      !handoff ||
+      (found.task.correctionAttempt ?? step.correctionAttempt ?? 0) !==
+        attempt.correctionCycle ||
+      handoff.reviewAttemptId !== attempt.priorReviewAttemptId ||
+      handoff.handoffId !== attempt.reviewCycleHandoffId ||
+      handoff.correctionCycle !== attempt.correctionCycle ||
+      step.implementationProof?.sourceAttemptId !== attempt.correctionAttemptId ||
+      !correctionAttempt ||
+      correctionAttempt.purpose !== "correction" ||
+      correctionAttempt.correctionCycle !== attempt.correctionCycle ||
+      correctionAttempt.priorReviewAttemptId !== attempt.priorReviewAttemptId ||
+      correctionAttempt.reviewCycleHandoffId !== attempt.reviewCycleHandoffId
+    ) {
+      return {
+        ok: false,
+        result: failure(
+          input,
+          "ownership_mismatch",
+          "Rereview attempt does not match the exact correction-cycle lineage.",
+          { ...partial, classification }
+        )
+      };
+    }
+    if (
+      parsed.correctionCycle !== attempt.correctionCycle ||
+      parsed.priorReviewAttemptId !== attempt.priorReviewAttemptId ||
+      parsed.correctionAttemptId !== attempt.correctionAttemptId ||
+      parsed.reviewCycleHandoffId !== attempt.reviewCycleHandoffId
+    ) {
+      return {
+        ok: false,
+        result: failure(
+          input,
+          "ownership_mismatch",
+          "Structured rereview verdict does not match exact correction ownership.",
+          { ...partial, classification }
+        )
+      };
+    }
+  } else if (
+    parsed.correctionCycle !== undefined ||
+    parsed.priorReviewAttemptId !== undefined ||
+    parsed.correctionAttemptId !== undefined ||
+    parsed.reviewCycleHandoffId !== undefined
+  ) {
+    return {
+      ok: false,
+      result: failure(
+        input,
+        "ownership_mismatch",
+        "Initial review verdict unexpectedly claims correction-cycle ownership.",
+        { ...partial, classification }
+      )
+    };
+  }
   const owned =
     parsed.attemptId === attempt.attemptId &&
     parsed.planId === plan.id &&

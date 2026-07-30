@@ -142,7 +142,15 @@ export function claimFeatureSprintExecutionAttempt(
     clarifiedSpecRevision:
       input.clarifiedSpecRevision !== undefined && Number.isFinite(input.clarifiedSpecRevision)
         ? Math.floor(input.clarifiedSpecRevision)
-        : undefined
+        : undefined,
+    purpose: input.purpose,
+    correctionCycle:
+      input.correctionCycle !== undefined && Number.isFinite(input.correctionCycle)
+        ? Math.floor(input.correctionCycle)
+        : undefined,
+    priorReviewAttemptId: input.priorReviewAttemptId?.trim() || undefined,
+    correctionAttemptId: input.correctionAttemptId?.trim() || undefined,
+    reviewCycleHandoffId: input.reviewCycleHandoffId?.trim() || undefined
   };
 
   return { ok: true, state: replaceAttempt(data, attempt), attempt };
@@ -408,6 +416,11 @@ export function buildAttemptBindingFromAttempt(
     stepId: attempt.stepId,
     taskId: attempt.taskId,
     phase: attempt.phase,
-    clarifiedSpecRevision: attempt.clarifiedSpecRevision
+    clarifiedSpecRevision: attempt.clarifiedSpecRevision,
+    purpose: attempt.purpose,
+    correctionCycle: attempt.correctionCycle,
+    priorReviewAttemptId: attempt.priorReviewAttemptId,
+    correctionAttemptId: attempt.correctionAttemptId,
+    reviewCycleHandoffId: attempt.reviewCycleHandoffId
   };
 }

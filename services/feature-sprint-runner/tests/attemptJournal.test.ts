@@ -130,6 +130,36 @@ describe("attemptJournal", () => {
     expect(runOnce).toHaveBeenCalledTimes(1);
   });
 
+  it("treats correction-cycle lineage as immutable attempt identity", async () => {
+    const correctionRequest = baseRequest("attempt-correction-identity");
+    correctionRequest.attemptBinding = {
+      ...binding,
+      purpose: "correction",
+      correctionCycle: 1,
+      priorReviewAttemptId: "attempt-review-1",
+      reviewCycleHandoffId: "review-cycle-1"
+    };
+    const runOnce = vi.fn(async () => okResult("spawned-correction-1"));
+    const first = await runFeatureSprintPacketWithAttemptJournal(correctionRequest, {
+      journalDir,
+      runOnce
+    });
+    expect("conflict" in first).toBe(false);
+
+    const conflict = await runFeatureSprintPacketWithAttemptJournal(
+      {
+        ...correctionRequest,
+        attemptBinding: {
+          ...correctionRequest.attemptBinding!,
+          correctionCycle: 2
+        }
+      },
+      { journalDir, runOnce }
+    );
+    expect("conflict" in conflict).toBe(true);
+    expect(runOnce).toHaveBeenCalledTimes(1);
+  });
+
   it("spawns once for an attemptId and replays completed results", async () => {
     const runOnce = vi.fn(async () => okResult("spawned-1"));
     const first = await runFeatureSprintPacketWithAttemptJournal(baseRequest("attempt-1"), {

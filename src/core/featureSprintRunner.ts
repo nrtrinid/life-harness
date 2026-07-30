@@ -159,6 +159,16 @@ export type FeatureSprintRunnerAttemptBinding = {
   taskId?: string;
   phase?: string;
   clarifiedSpecRevision?: number;
+  /** Durable worker purpose; absent on legacy attempts. */
+  purpose?: "implementation" | "initial_review" | "correction" | "rereview";
+  /** Canonical bounded correction cycle for correction/rereview attempts. */
+  correctionCycle?: number;
+  /** Exact review attempt whose findings own this correction cycle. */
+  priorReviewAttemptId?: string;
+  /** Exact correction attempt supplying proof to a targeted rereview. */
+  correctionAttemptId?: string;
+  /** Deterministic identity of the persisted review-cycle handoff snapshot. */
+  reviewCycleHandoffId?: string;
 };
 
 export type FeatureSprintAttemptJournalStatus =
@@ -855,6 +865,45 @@ function parseAttemptBinding(
       return { ok: false, error: "attemptBinding.clarifiedSpecRevision must be a number." };
     }
     binding.clarifiedSpecRevision = Math.floor(record.clarifiedSpecRevision);
+  }
+  const purpose =
+    typeof record.purpose === "string" &&
+    ["implementation", "initial_review", "correction", "rereview"].includes(record.purpose)
+      ? (record.purpose as FeatureSprintRunnerAttemptBinding["purpose"])
+      : undefined;
+  if (record.purpose !== undefined && !purpose) {
+    return { ok: false, error: "attemptBinding.purpose is unsupported." };
+  }
+  if (purpose) {
+    binding.purpose = purpose;
+  }
+  if (record.correctionCycle !== undefined) {
+    if (
+      typeof record.correctionCycle !== "number" ||
+      !Number.isFinite(record.correctionCycle) ||
+      record.correctionCycle < 1
+    ) {
+      return { ok: false, error: "attemptBinding.correctionCycle must be a positive number." };
+    }
+    binding.correctionCycle = Math.floor(record.correctionCycle);
+  }
+  const priorReviewAttemptId = cleanOptional(
+    typeof record.priorReviewAttemptId === "string" ? record.priorReviewAttemptId : undefined
+  );
+  const correctionAttemptId = cleanOptional(
+    typeof record.correctionAttemptId === "string" ? record.correctionAttemptId : undefined
+  );
+  const reviewCycleHandoffId = cleanOptional(
+    typeof record.reviewCycleHandoffId === "string" ? record.reviewCycleHandoffId : undefined
+  );
+  if (priorReviewAttemptId) {
+    binding.priorReviewAttemptId = priorReviewAttemptId;
+  }
+  if (correctionAttemptId) {
+    binding.correctionAttemptId = correctionAttemptId;
+  }
+  if (reviewCycleHandoffId) {
+    binding.reviewCycleHandoffId = reviewCycleHandoffId;
   }
   return { ok: true, binding };
 }
