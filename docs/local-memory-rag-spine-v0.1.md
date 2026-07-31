@@ -17,7 +17,7 @@ Canonical Memory Bank records
   → bounded RetrievalEvidencePacket
 ```
 
-Default runtime: **disabled** (`SCOUT_MEMORY_RAG_ENABLED=false`). Even when set to `true`, only the **mock token-overlap test provider** runs — **not real retrieval**, not embeddings, not chat injection. Library code lives in `services/ai-gateway/app/retrieval/` and is exercised in tests only until a future ticket wires real retrieval.
+Default runtime: **disabled** (`SCOUT_MEMORY_RAG_ENABLED=false`). Even when set to `true`, only the **mock token-overlap test provider** runs — **not real retrieval**, not embeddings. Chat Harness prompt injection additionally requires `SCOUT_CHAT_HARNESS_RETRIEVAL_EVIDENCE=true` (also default `false`). Library code lives in `services/ai-gateway/app/retrieval/` and is exercised in tests; production chat paths remain unchanged unless both flags are enabled.
 
 ## What this is not
 
@@ -26,8 +26,9 @@ Default runtime: **disabled** (`SCOUT_MEMORY_RAG_ENABLED=false`). Even when set 
 - Not a vector database
 - Not a persistent or background index
 - Not semantic retrieval or a retrieval-quality benchmark
-- Not an HTTP endpoint
-- Not wired into Chat Harness, context packets, or Memory Bank UI
+- Not a dedicated HTTP retrieval endpoint
+- Not injected into Raw Lab, critic, Deep Synthesis, coding lanes, or ACGW
+- Chat Harness injection is **opt-in only** (dual flags; defaults off)
 
 See also: [memory-bank-v0.1.md](./memory-bank-v0.1.md) (user-approved durable memory, export-only today), [conversation-summary-memory-v0.1.md](./conversation-summary-memory-v0.1.md) (chat summaries, not retrieval).
 
@@ -87,7 +88,7 @@ Document identity depends only on the persisted Memory Bank ID. Input reordering
 
 `MockRetrievalProvider` scores chunks with normalized token overlap plus exact substring boost. **Test/development only** — this ranking must not ship as the production retrieval strategy and must not be called semantic retrieval. Tie-break: `chunk_id` lexicographic order.
 
-`retrieve_memory_evidence()` gates on `SCOUT_MEMORY_RAG_ENABLED`. When false (default), it returns empty evidence and `trace.enabled=false`. When true, it runs the mock provider only — still **not real RAG** and **not wired into Chat Harness**.
+`retrieve_memory_evidence()` gates on `SCOUT_MEMORY_RAG_ENABLED`. When false (default), it returns empty evidence and `trace.enabled=false`. When true, it runs the mock provider only — still **not real RAG**. Chat Harness prompt injection is a separate dual gate (`SCOUT_CHAT_HARNESS_RETRIEVAL_EVIDENCE`); spine-on alone does **not** change Chat Harness prompts.
 
 The fixture-backed tests prove deterministic eligible-record ranking and confirm excluded bodies cannot enter documents, chunks, evidence, or packets.
 
@@ -106,22 +107,42 @@ Each included packet item retains `chunk_id`, `doc_id`, `source_record_id`, sour
 
 ## Future phases (out of scope)
 
-1. Opt-in Chat Harness evidence injection behind an explicit flag and model-facing sensitivity check
+1. ~~Opt-in Chat Harness evidence injection behind an explicit flag and model-facing sensitivity check~~ — **done in v0.1 injection slice** (dual-gated mock only; see below)
 2. Real `memory_embed` inference
 3. Vector database or other persistent index
 4. Background indexing
 5. Semantic retrieval and retrieval-quality benchmarking
 6. Production latency evaluation
 
+## Chat Harness injection (opt-in, mock only)
+
+Chat Harness may append a bounded untrusted evidence section during `_render_chat_harness_template` **only when both** flags are true:
+
+| Flag | Default | Role |
+|------|---------|------|
+| `SCOUT_MEMORY_RAG_ENABLED` | `false` | Global mock retrieval spine |
+| `SCOUT_CHAT_HARNESS_RETRIEVAL_EVIDENCE` | `false` | Chat Harness prompt injection |
+
+Either flag false ⇒ **byte-identical** Chat Harness prompts (no evidence section, no ranking when the dual gate is off).
+
+Corpus: optional request field `memory_bank_records` (canonical Memory Bank **source** records). The gateway re-runs `adapt_memory_bank_records` — it never trusts client-built retrieved evidence. Eligible **S0–S2** active records only; **S3** and **unclassified** remain excluded before chunking/ranking.
+
+Retrieval remains deterministic mock token-overlap ranking. Evidence is clipped with `DEFAULT_RETRIEVAL_EVIDENCE_MAX_CHARS` (1200) / `top_k=5`, wrapped in `<retrieved_memory_evidence>` with an untrusted-data banner.
+
+**Not consumers:** Raw Lab, critic prompts, Deep Synthesis, coding lanes, ACGW, Feature Sprint. No embeddings, vector search, or persistent indexing.
+
+Helper: `app/retrieval/chat_harness_evidence.py`.
+
 ## Verify
 
 ```powershell
 cd services/ai-gateway
 $env:SCOUT_PROVIDER="mock"
-pytest tests/test_memory_bank_adapter.py tests/test_memory_chunking.py tests/test_mock_retrieval.py tests/test_retrieval_evidence_packet.py tests/test_embedding_slot_stub.py -q
+pytest tests/test_memory_bank_adapter.py tests/test_memory_chunking.py tests/test_mock_retrieval.py tests/test_retrieval_evidence_packet.py tests/test_embedding_slot_stub.py tests/test_chat_harness_retrieval_evidence.py -q
 ```
 
 ## Related seams
 
 - `app/retrieval/embedding_slot.py` — slot probe only (PR-6)
 - `app/critic_contract.py` — critic evidence packets (orthogonal budget)
+- `app/retrieval/chat_harness_evidence.py` — dual-gated Chat Harness injection

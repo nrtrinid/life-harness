@@ -128,8 +128,19 @@ def build_chat_harness_system_prompt(*, request: ChatHarnessRequest) -> str:
 
 
 def _render_chat_harness_template(*, request: ChatHarnessRequest, message: str) -> str:
+    from app.config import get_settings
+    from app.retrieval.chat_harness_evidence import assemble_chat_harness_retrieval_evidence
+
     template = load_chat_harness_template()
     context_json = resolve_context_bundle_for_prompt(request)
+    evidence = assemble_chat_harness_retrieval_evidence(
+        request,
+        settings=get_settings(),
+    )
+    if evidence.rendered_section:
+        # Append only when dual-gated injection produced a non-empty section so
+        # disabled / empty paths remain byte-identical to the pre-injection prompt.
+        context_json = f"{context_json}\n\n{evidence.rendered_section}"
     history_json = json.dumps(
         [turn.model_dump(mode="json") for turn in request.conversation_history],
         indent=2,

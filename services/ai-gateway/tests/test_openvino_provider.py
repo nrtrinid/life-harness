@@ -85,6 +85,7 @@ def test_openvino_rejects_overlong_input(openvino_settings):
         critic_context_max_chars=openvino_settings.critic_context_max_chars,
         real_model_bench_enabled=openvino_settings.real_model_bench_enabled,
         memory_rag_enabled=openvino_settings.memory_rag_enabled,
+        chat_harness_retrieval_evidence_enabled=openvino_settings.chat_harness_retrieval_evidence_enabled,
     )
     provider = OpenVinoProvider(openvino_settings)
     request = AnalyzeTranscriptRequest(
@@ -139,6 +140,7 @@ def test_openvino_native_chat_used_for_deep_draft_only(openvino_settings, monkey
         critic_context_max_chars=openvino_settings.critic_context_max_chars,
         real_model_bench_enabled=openvino_settings.real_model_bench_enabled,
         memory_rag_enabled=openvino_settings.memory_rag_enabled,
+        chat_harness_retrieval_evidence_enabled=openvino_settings.chat_harness_retrieval_evidence_enabled,
     )
     provider = OpenVinoProvider(openvino_settings)
     monkeypatch.setattr(provider, "_ensure_pipeline", lambda: None)
