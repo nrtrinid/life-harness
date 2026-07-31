@@ -602,6 +602,22 @@ export type HarnessFeatureSprintStep = {
   maxCorrectionAttempts?: number;
   /** Prior needs_changes handoff captured on launch_correction (rereview reads this). */
   reviewCycleHandoff?: HarnessFeatureSprintReviewCycleHandoff;
+  /**
+   * Persisted bounded-loop stop. It is authoritative only for the exact
+   * task/step/spec/cycle/owner identity recorded here.
+   */
+  reviewCorrectionLoopStop?: {
+    reason: "non_converging";
+    planId: string;
+    taskId: string;
+    stepId: string;
+    clarifiedSpecRevision: number;
+    correctionCycle: number;
+    importedReviewAttemptId: string;
+    repeatedFindingFingerprint: string;
+    reviewAttemptIds: string[];
+    detectedAt: string;
+  };
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
@@ -914,6 +930,7 @@ export type HarnessFeatureSprintHumanHoldReason =
   | "review_conflict"
   | "missing_evidence"
   | "retry_limit_reached"
+  | "non_converging"
   | "runner_unavailable"
   | "stale_action"
   | "unsupported_legacy_state"

@@ -127,3 +127,11 @@ a fake gamification toy
 a full autonomy agent
 a local LLM science project before the core loop works
 ```
+
+## Current Sprint Builder gate
+
+The bounded review-correction controller is complete at the mock and
+file-backed acceptance layer. The next control-plane milestone should be
+`local-worker-capability-gate-v0.1`, validating the actual local worker with the
+currently reliable OpenVINO 8B model before adding a full headless slice
+operator or further orchestration.

@@ -564,6 +564,25 @@ export function getNextFeatureSprintLegalAction(
 
   if (step?.reviewStatus === "needs_changes") {
     const attempt = task.correctionAttempt ?? step.correctionAttempt ?? 0;
+    const loopStop = step.reviewCorrectionLoopStop;
+    if (
+      loopStop?.reason === "non_converging" &&
+      loopStop.planId === plan.id &&
+      loopStop.taskId === task.id &&
+      loopStop.stepId === step.id &&
+      loopStop.clarifiedSpecRevision === frozen.revision &&
+      loopStop.correctionCycle === attempt &&
+      loopStop.importedReviewAttemptId === step.importedReviewAttemptId
+    ) {
+      return hold(plan, {
+        holdReason: "non_converging",
+        reason: "Equivalent review findings repeated across the bounded correction loop.",
+        taskId: task.id,
+        phase: "review",
+        frozenSpecRevision: frozen.revision,
+        now
+      });
+    }
     const maxAttempts =
       task.maxCorrectionAttempts ??
       step.maxCorrectionAttempts ??

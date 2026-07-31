@@ -56,6 +56,7 @@ import {
 } from "../../src/core/featureSprintOrchestrator";
 import {
   buildFeatureSprintRunnerExecutionContext,
+  findTaskInFeatureSprintMap,
   historyAttributionFromExecutionContext,
   seedSprintMapFromLegacySteps
 } from "../../src/core/featureSprintMap";
@@ -117,7 +118,6 @@ import {
 } from "../../src/core/featureSprintRunnerClient";
 import {
   buildAttemptBindingFromAttempt,
-  getFeatureSprintExecutionAttempt,
   getOpenFeatureSprintExecutionAttemptForPlan
 } from "../../src/core/featureSprintExecutionAttempt";
 import type { HarnessFeatureSprintNextLegalAction } from "../../src/core/featureSprintTaskContract";
@@ -143,6 +143,9 @@ import {
 import {
   createFeatureSprintReviewVerdictIngestion
 } from "../../src/state/lifeHarness/featureSprintReviewVerdictIngestion";
+import {
+  createFeatureSprintBoundedReviewCorrectionLoop
+} from "../../src/state/lifeHarness/featureSprintBoundedReviewCorrectionLoop";
 import {
   createReviewCycleHandoffCopyHandler,
   resolveReviewCycleHandoffForLegalAction
@@ -491,6 +494,14 @@ export default function CardDetailScreen() {
   const reviewVerdictIngestionRef = useRef(
     createFeatureSprintReviewVerdictIngestion({
       state: featureSprintOrchestrationStatePort
+    })
+  );
+  const boundedReviewCorrectionLoopRef = useRef(
+    createFeatureSprintBoundedReviewCorrectionLoop({
+      state: featureSprintOrchestrationStatePort,
+      workerOrchestration: workerOrchestrationRef.current,
+      correctionProofIngestion: correctionProofIngestionRef.current,
+      reviewVerdictIngestion: reviewVerdictIngestionRef.current
     })
   );
   const [isAdoptingClarifiedDraft, setIsAdoptingClarifiedDraft] = useState(false);
@@ -1322,111 +1333,66 @@ export default function CardDetailScreen() {
     return false;
   }
 
-  async function launchAndImportTargetedRereview(
+  async function runBoundedReviewCorrectionLoop(
     planId: string,
-    next: HarnessFeatureSprintNextLegalAction
+    expected?: HarnessFeatureSprintNextLegalAction
   ): Promise<boolean> {
-    if (next.action !== "launch_review") {
-      return true;
-    }
     if (!ensureRunnerAgentAvailable()) {
       showNotice(
         "warning",
-        "Correction proof is durable. Targeted rereview is ready when the selected runner is available."
-      );
-      return false;
-    }
-    setIsRunningReview(true);
-    try {
-      const launched = await workerOrchestrationRef.current.launch({
-        planId,
-        expectedActionId: next.actionId,
-        expectedStateRevision: next.stateRevision,
-        expectedAction: "launch_review",
-        runnerAgent
-      });
-      if (!launched.ok) {
-        showNotice(
-          "warning",
-          `Correction proof is durable, but targeted rereview did not finish: ${launched.message} Use the ready Review action to recover.`
-        );
-        return false;
-      }
-      if (launched.outputText) {
-        setReviewImportText(launched.outputText);
-      }
-      if (launched.historyRunId) {
-        setSelectedRunnerRunId(launched.historyRunId);
-      }
-      return autoIngestDurableReviewVerdict(planId, launched.attemptId);
-    } finally {
-      setIsRunningReview(false);
-    }
-  }
-
-  async function autoIngestDurableCorrectionProof(
-    planId: string,
-    attemptId: string
-  ): Promise<boolean> {
-    const ingested = await correctionProofIngestionRef.current.ingest({
-      planId,
-      attemptId
-    });
-    if (!ingested.ok) {
-      showNotice(
-        "warning",
-        `Correction response remains saved, but automatic correction-proof ingestion failed: ${ingested.message} Use Save agent output and Normalize for review as the manual fallback.`
-      );
-      return false;
-    }
-    showNotice(
-      "success",
-      ingested.code === "already_ingested"
-        ? "Correction proof was already saved automatically. Targeted rereview is ready."
-        : "Correction proof saved automatically. Launching targeted rereview."
-    );
-    return launchAndImportTargetedRereview(planId, ingested.next);
-  }
-
-  async function launchBoundedCorrectionCycle(
-    planId: string,
-    next: HarnessFeatureSprintNextLegalAction
-  ): Promise<boolean> {
-    if (next.action !== "launch_correction") {
-      return true;
-    }
-    if (!ensureRunnerAgentAvailable()) {
-      showNotice(
-        "warning",
-        "Review verdict is durable. Correction is ready when the selected runner is available."
+        "The durable review-correction loop is ready when the selected runner is available."
       );
       return false;
     }
     setIsRunningImplementation(true);
+    setIsRunningReview(true);
     try {
-      const launched = await workerOrchestrationRef.current.launch({
+      const outcome = await boundedReviewCorrectionLoopRef.current.run({
         planId,
-        expectedActionId: next.actionId,
-        expectedStateRevision: next.stateRevision,
-        expectedAction: "launch_correction",
-        runnerAgent
+        runnerAgent,
+        expectedTaskId: expected?.executionContext?.taskId,
+        expectedStateRevision: expected?.stateRevision
       });
-      if (!launched.ok) {
+      if (outcome.lastCorrectionOutput) {
+        setAgentOutputText(outcome.lastCorrectionOutput);
+      }
+      if (outcome.lastReviewOutput) {
+        setReviewImportText(outcome.lastReviewOutput);
+      }
+      const lastHistoryRunId = outcome.historyRunIds.at(-1);
+      if (lastHistoryRunId) {
+        setSelectedRunnerRunId(lastHistoryRunId);
+      }
+      const cycleLabel = `${outcome.endingCycle}/${outcome.correctionLimit ?? "?"}`;
+      if (outcome.code === "accepted") {
+        showNotice(
+          "success",
+          `Review accepted after bounded correction cycle ${cycleLabel}. The existing accepted next action is ready; nothing advanced automatically.`
+        );
+      } else if (outcome.code === "retry_limit_reached") {
         showNotice(
           "warning",
-          `Review verdict is durable, but correction did not finish: ${launched.message} Use the ready Correction action or Check status; no ambiguous attempt was relaunched.`
+          `Correction retry limit reached at cycle ${cycleLabel}. Review the saved findings and use the existing revision/recovery controls.`
         );
-        return false;
+      } else if (outcome.code === "non_converging") {
+        showNotice(
+          "warning",
+          `Equivalent reviewer findings repeated through cycle ${outcome.endingCycle}. The bounded loop stopped without launching another correction.`
+        );
+      } else if (outcome.code === "blocked" || outcome.code === "human_hold") {
+        showNotice("warning", outcome.message);
+      } else if (!outcome.ok) {
+        showNotice(
+          "warning",
+          `${outcome.message}${outcome.recoveryGuidance ? ` ${outcome.recoveryGuidance}` : ""}`
+        );
+      } else {
+        showNotice("success", outcome.message);
       }
-      if (launched.outputText) {
-        setAgentOutputText(launched.outputText);
-      }
-      if (launched.historyRunId) {
-        setSelectedRunnerRunId(launched.historyRunId);
-      }
-      return autoIngestDurableCorrectionProof(planId, launched.attemptId);
+      return outcome.ok;
     } finally {
       setIsRunningImplementation(false);
+      setIsRunningReview(false);
     }
   }
 
@@ -1451,13 +1417,11 @@ export default function CardDetailScreen() {
           ? `Review verdict was already imported automatically. ${outcome}`
           : `Review verdict imported automatically. ${outcome}`
       );
-      const attempt = getFeatureSprintExecutionAttempt(ingested.state, attemptId);
       if (
         ingested.classification === "needs_changes" &&
-        attempt?.purpose !== "rereview" &&
         ingested.next.action === "launch_correction"
       ) {
-        return launchBoundedCorrectionCycle(planId, ingested.next);
+        return runBoundedReviewCorrectionLoop(planId, ingested.next);
       }
       return true;
     }
@@ -1470,6 +1434,13 @@ export default function CardDetailScreen() {
 
   async function handleCheckOpenExecutionAttempt() {
     if (!openExecutionAttempt) {
+      return;
+    }
+    if (
+      openExecutionAttempt.purpose === "correction" ||
+      openExecutionAttempt.purpose === "rereview"
+    ) {
+      await runBoundedReviewCorrectionLoop(openExecutionAttempt.planId);
       return;
     }
     const recovered = await workerOrchestrationRef.current.recover({
@@ -1518,17 +1489,10 @@ export default function CardDetailScreen() {
       recovered.response?.ok &&
       isImplementationProfile(openExecutionAttempt.profile)
     ) {
-      if (openExecutionAttempt.purpose === "correction") {
-        await autoIngestDurableCorrectionProof(
-          openExecutionAttempt.planId,
-          openExecutionAttempt.attemptId
-        );
-      } else {
-        await autoIngestDurableImplementationProof(
-          openExecutionAttempt.planId,
-          openExecutionAttempt.attemptId
-        );
-      }
+      await autoIngestDurableImplementationProof(
+        openExecutionAttempt.planId,
+        openExecutionAttempt.attemptId
+      );
       return;
     }
     if (recovered.response?.ok && isReviewProfile(openExecutionAttempt.profile)) {
@@ -1634,6 +1598,29 @@ export default function CardDetailScreen() {
           const planIdForLaunch = activeFeatureSprintPlan.id;
           const isReviewLaunch = validation.next.action === "launch_review";
           const isCorrectionLaunch = validation.next.action === "launch_correction";
+          const boundedTaskId = validation.next.executionContext?.taskId;
+          const boundedTask = boundedTaskId
+            ? findTaskInFeatureSprintMap(
+                activeFeatureSprintPlan.sprintMap,
+                boundedTaskId
+              )?.task
+            : undefined;
+          const boundedStep = boundedTask?.linkedStepId
+            ? activeFeatureSprintPlan.steps.find(
+                (step) => step.id === boundedTask.linkedStepId
+              )
+            : undefined;
+          const isTargetedRereview =
+            isReviewLaunch &&
+            Boolean(boundedStep?.implementationProof?.correctionEvidence);
+
+          if (isCorrectionLaunch || isTargetedRereview) {
+            await runBoundedReviewCorrectionLoop(
+              planIdForLaunch,
+              validation.next
+            );
+            return;
+          }
 
           if (!ensureRunnerAgentAvailable()) {
             return;
@@ -1690,17 +1677,10 @@ export default function CardDetailScreen() {
                 setAgentOutputText(launched.outputText);
               }
               if (!isReviewLaunch) {
-                if (isCorrectionLaunch) {
-                  await autoIngestDurableCorrectionProof(
-                    planIdForLaunch,
-                    launched.attemptId
-                  );
-                } else {
-                  await autoIngestDurableImplementationProof(
-                    planIdForLaunch,
-                    launched.attemptId
-                  );
-                }
+                await autoIngestDurableImplementationProof(
+                  planIdForLaunch,
+                  launched.attemptId
+                );
                 return;
               }
               await autoIngestDurableReviewVerdict(
@@ -1734,17 +1714,10 @@ export default function CardDetailScreen() {
               if (launched.historyRunId) {
                 setSelectedRunnerRunId(launched.historyRunId);
               }
-              if (isCorrectionLaunch) {
-                await autoIngestDurableCorrectionProof(
-                  planIdForLaunch,
-                  launched.attemptId
-                );
-              } else {
-                await autoIngestDurableImplementationProof(
-                  planIdForLaunch,
-                  launched.attemptId
-                );
-              }
+              await autoIngestDurableImplementationProof(
+                planIdForLaunch,
+                launched.attemptId
+              );
             }
             return;
           } finally {
