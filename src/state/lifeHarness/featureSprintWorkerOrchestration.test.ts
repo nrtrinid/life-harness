@@ -112,6 +112,72 @@ function okResponse(
 }
 
 describe("createFeatureSprintWorkerOrchestration", () => {
+  it.each([
+    ["claimed", 2, "launching_persist_failed"],
+    ["launching", 3, "running_persist_failed"]
+  ] as const)(
+    "resumes an exact pre-transport %s attempt after restart",
+    async (expectedStatus, failAt, expectedCode) => {
+      const seed = createDurableLaunchReadyDogfoodState({
+        repoPath: "C:/tmp/life-harness-pretransport-resume"
+      });
+      const port = createMemoryPort(seed.state, [
+        { at: failAt, code: "persist_failed" }
+      ]);
+      const runner = {
+        run: vi.fn(async (request: FeatureSprintRunnerRequest) =>
+          okResponse(request.profile, "resumed exact pre-transport attempt")
+        ),
+        getAttemptStatus: vi.fn()
+      };
+      const first = createFeatureSprintWorkerOrchestration({
+        state: port,
+        runner,
+        createAttemptId: () => "attempt-pretransport-resume"
+      });
+      const next = getNextFeatureSprintLegalAction(port.getRaw(), seed.planId);
+      if (!("action" in next)) throw new Error(next.error);
+      const interrupted = await first.launch({
+        planId: seed.planId,
+        expectedActionId: next.actionId,
+        expectedStateRevision: next.stateRevision,
+        expectedAction: "launch_implementation",
+        runnerAgent: "codex"
+      });
+      expect(interrupted.ok).toBe(false);
+      if (!interrupted.ok) expect(interrupted.code).toBe(expectedCode);
+      expect(
+        getFeatureSprintExecutionAttempt(
+          port.getRaw(),
+          "attempt-pretransport-resume"
+        )?.status
+      ).toBe(expectedStatus);
+      expect(runner.run).not.toHaveBeenCalled();
+
+      const restarted = createFeatureSprintWorkerOrchestration({
+        state: port,
+        runner,
+        createAttemptId: () => "must-not-create-another-attempt"
+      });
+      const resumed = await restarted.launch({
+        planId: seed.planId,
+        expectedActionId: next.actionId,
+        expectedStateRevision: next.stateRevision,
+        expectedAction: "launch_implementation",
+        runnerAgent: "codex",
+        resumeAttemptId: "attempt-pretransport-resume"
+      });
+      expect(resumed.ok).toBe(true);
+      expect(runner.run).toHaveBeenCalledOnce();
+      expect(
+        (port.getRaw().featureSprintExecutionAttempts ?? []).filter(
+          (attempt) => attempt.actionId === next.actionId
+        )
+      ).toHaveLength(1);
+      expect(port.getRaw().featureSprintRunnerRuns).toHaveLength(1);
+    }
+  );
+
   it("persists claim, history linkage, and running before runner POST", async () => {
     const seed = createDurableLaunchReadyDogfoodState({
       repoPath: "C:/tmp/life-harness-orch"

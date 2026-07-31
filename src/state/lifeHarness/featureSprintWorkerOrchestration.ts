@@ -63,9 +63,13 @@ import {
   type FeatureSprintRunnerResponse
 } from "../../core/featureSprintRunner";
 import { getProjectForCard } from "../../core/projectRegistry";
+import type { HarnessFeatureSprintNextLegalAction } from "../../core/featureSprintTaskContract";
 import { createId, nowIso } from "../../core/ids";
 import type { LifeHarnessData } from "../../core/lifeHarnessData";
-import type { HarnessFeatureSprintExecutionAttempt } from "../../core/types";
+import type {
+  HarnessFeatureSprintExecutionAttempt,
+  HarnessFeatureSprintPlan
+} from "../../core/types";
 import type {
   FeatureSprintOrchestrationStatePort,
   FeatureSprintOrchestrationStatePortCode,
@@ -174,6 +178,8 @@ export type FeatureSprintWorkerLaunchInput = {
   expectedStateRevision: number;
   expectedAction: "launch_implementation" | "launch_review" | "launch_correction";
   runnerAgent: FeatureSprintRunnerAgent;
+  /** Exact pre-transport claimed/launching attempt to continue after restart. */
+  resumeAttemptId?: string;
 };
 
 export type FeatureSprintWorkerRecoverInput = {
@@ -363,7 +369,92 @@ export function createFeatureSprintWorkerOrchestration(
 
     try {
       // 1–2. Validate + claim (persisted)
-      const claimMut = await options.state.mutate((current) => {
+      const claimMut = await options.state.mutate<{
+        attempt: HarnessFeatureSprintExecutionAttempt;
+        next?: HarnessFeatureSprintNextLegalAction;
+        plan: HarnessFeatureSprintPlan;
+        resumeLaunching: boolean;
+      }>((current) => {
+        const resumeAttempt = input.resumeAttemptId
+          ? getFeatureSprintExecutionAttempt(current, input.resumeAttemptId)
+          : undefined;
+        if (input.resumeAttemptId && (!resumeAttempt || resumeAttempt.planId !== input.planId)) {
+          return {
+            ok: false,
+            code: "attempt_not_found",
+            message: "Exact pre-transport attempt was not found for resume."
+          };
+        }
+        if (resumeAttempt?.status === "launching") {
+          const plan = current.featureSprintPlans.find((item) => item.id === input.planId);
+          const profile = buildRunnerProfile(
+            input.runnerAgent,
+            isReview ? "review" : "implementation"
+          );
+          const resumedTask = plan && resumeAttempt.taskId
+            ? findTaskInFeatureSprintMap(plan.sprintMap, resumeAttempt.taskId)?.task
+            : undefined;
+          const resumedStep = plan?.steps.find(
+            (item) => item.id === resumeAttempt.stepId
+          );
+          const purposeMatches =
+            input.expectedAction === "launch_correction"
+              ? resumeAttempt.purpose === "correction"
+              : input.expectedAction === "launch_review"
+                ? resumeAttempt.purpose === "initial_review" ||
+                  resumeAttempt.purpose === "rereview"
+                : resumeAttempt.purpose === "implementation";
+          const commonBindingMatches =
+            Boolean(plan) &&
+            resumeAttempt.cardId === plan?.cardId &&
+            resumeAttempt.clarifiedSpecRevision === plan?.clarifiedSpec?.revision &&
+            Boolean(resumedTask) &&
+            resumedTask?.linkedStepId === resumedStep?.id;
+          const correctionBindingMatches =
+            resumeAttempt.purpose !== "correction" ||
+            (resumedStep?.reviewCycleHandoff?.reviewAttemptId ===
+              resumeAttempt.priorReviewAttemptId &&
+              resumedStep?.reviewCycleHandoff?.correctionCycle ===
+                resumeAttempt.correctionCycle &&
+              resumedStep?.reviewCycleHandoff?.handoffId ===
+                resumeAttempt.reviewCycleHandoffId);
+          const rereviewBindingMatches =
+            resumeAttempt.purpose !== "rereview" ||
+            (resumedStep?.implementationProof?.sourceAttemptId ===
+              resumeAttempt.correctionAttemptId &&
+              resumedStep?.reviewCycleHandoff?.reviewAttemptId ===
+                resumeAttempt.priorReviewAttemptId &&
+              resumedStep?.reviewCycleHandoff?.correctionCycle ===
+                resumeAttempt.correctionCycle &&
+              resumedStep?.reviewCycleHandoff?.handoffId ===
+                resumeAttempt.reviewCycleHandoffId);
+          if (
+            !plan ||
+            resumeAttempt.actionId !== input.expectedActionId ||
+            resumeAttempt.stateRevision !== input.expectedStateRevision ||
+            resumeAttempt.profile !== profile ||
+            !purposeMatches ||
+            !commonBindingMatches ||
+            !correctionBindingMatches ||
+            !rereviewBindingMatches
+          ) {
+            return {
+              ok: false,
+              code: "identity_conflict",
+              message: "Launching attempt does not match the exact requested resume binding."
+            };
+          }
+          return {
+            ok: true,
+            state: current,
+            value: {
+              attempt: resumeAttempt,
+              next: undefined,
+              plan,
+              resumeLaunching: true
+            }
+          };
+        }
         const validation = validateFeatureSprintLegalActionTrigger(current, {
           planId: input.planId,
           actionId: input.expectedActionId,
@@ -397,7 +488,7 @@ export function createFeatureSprintWorkerOrchestration(
         }
 
         const open = getOpenFeatureSprintExecutionAttemptForPlan(current, input.planId);
-        if (open) {
+        if (open && open.attemptId !== resumeAttempt?.attemptId) {
           return {
             ok: false,
             code: "open_attempt_exists",
@@ -509,6 +600,40 @@ export function createFeatureSprintWorkerOrchestration(
           }
         }
 
+        if (resumeAttempt) {
+          if (
+            resumeAttempt.status !== "claimed" ||
+            resumeAttempt.actionId !== validation.next.actionId ||
+            resumeAttempt.stateRevision !== validation.next.stateRevision ||
+            resumeAttempt.profile !== profile ||
+            resumeAttempt.cardId !== plan.cardId ||
+            resumeAttempt.taskId !== taskId ||
+            resumeAttempt.stepId !== stepId ||
+            resumeAttempt.clarifiedSpecRevision !== plan.clarifiedSpec?.revision ||
+            resumeAttempt.purpose !== purpose ||
+            resumeAttempt.correctionCycle !== correctionCycle ||
+            resumeAttempt.priorReviewAttemptId !== priorReviewAttemptId ||
+            resumeAttempt.correctionAttemptId !== correctionAttemptId ||
+            resumeAttempt.reviewCycleHandoffId !== reviewCycleHandoffId
+          ) {
+            return {
+              ok: false,
+              code: "identity_conflict",
+              message: "Claimed attempt does not match the exact requested resume binding."
+            };
+          }
+          return {
+            ok: true,
+            state: current,
+            value: {
+              attempt: resumeAttempt,
+              next: validation.next,
+              plan,
+              resumeLaunching: false
+            }
+          };
+        }
+
         const claimed = claimFeatureSprintExecutionAttempt(current, {
           planId: input.planId,
           actionId: validation.next.actionId,
@@ -541,8 +666,9 @@ export function createFeatureSprintWorkerOrchestration(
           state: claimed.state,
           value: {
             attempt: claimed.attempt,
-            next: validation.next,
-            plan
+              next: validation.next,
+              plan,
+              resumeLaunching: false
           }
         };
       });
@@ -561,6 +687,12 @@ export function createFeatureSprintWorkerOrchestration(
         if (detail === "unsupported_action") {
           return fail("unsupported_action", claimMut.message);
         }
+        if (detail === "identity_conflict") {
+          return fail("identity_conflict", claimMut.message);
+        }
+        if (detail === "attempt_not_found") {
+          return fail("attempt_not_found", claimMut.message);
+        }
         if (detail === "claim_rejected") {
           return fail("claim_rejected", claimMut.message);
         }
@@ -573,9 +705,20 @@ export function createFeatureSprintWorkerOrchestration(
 
       // 3. Kernel apply + launching (persisted together)
       const launchMut = await options.state.mutate((current) => {
+        if (claimMut.value.resumeLaunching) {
+          const attempt = getFeatureSprintExecutionAttempt(current, attemptId!);
+          if (!attempt || attempt.status !== "launching") {
+            return {
+              ok: false,
+              code: "launching_persist_failed",
+              message: "Exact launching attempt disappeared before resume."
+            };
+          }
+          return { ok: true, state: current, value: { attempt } };
+        }
         const applied = applyFeatureSprintLegalAction(
           current,
-          buildApplyInputFromPresentation(claimMut.value.next)
+          buildApplyInputFromPresentation(claimMut.value.next!)
         );
         if (!applied.ok) {
           return { ok: false, code: "kernel_apply_failed", message: applied.error };

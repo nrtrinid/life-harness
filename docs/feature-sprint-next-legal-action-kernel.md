@@ -25,6 +25,8 @@ Use instead:
 - [`feature-sprint-automatic-review-verdict-ingestion-v0.1.md`](feature-sprint-automatic-review-verdict-ingestion-v0.1.md) — strict exact-attempt verdict import, ownership, reconciliation, and history marking
 - [`feature-sprint-durable-correction-rereview-execution-v0.1.md`](feature-sprint-durable-correction-rereview-execution-v0.1.md) — exact correction-cycle execution, proof ingestion, targeted rereview, and bounded one-cycle composition
 
+- [`feature-sprint-bounded-review-correction-loop-v0.1.md`](feature-sprint-bounded-review-correction-loop-v0.1.md) — re-entrant multi-cycle correction/rereview coordination with authoritative limits, nonconvergence, recovery, and duplicate-launch protection
+
 ## Defaults
 
 - Autonomy policy mode defaults to `manual`

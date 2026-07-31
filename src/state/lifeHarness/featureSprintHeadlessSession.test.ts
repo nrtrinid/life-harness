@@ -340,6 +340,18 @@ describe("createFeatureSprintHeadlessSession", () => {
       capturedAt: "2026-07-28T12:00:00.000Z",
       source: "launch_correction"
     };
+    step.reviewCorrectionLoopStop = {
+      reason: "non_converging",
+      planId: seed.planId,
+      taskId: seed.taskId,
+      stepId: step.id,
+      clarifiedSpecRevision: 1,
+      correctionCycle: 2,
+      importedReviewAttemptId: "attempt-review-owner",
+      repeatedFindingFingerprint: "feature-review-findings/v1:12345678",
+      reviewAttemptIds: ["review-3", "review-2", "attempt-review-owner"],
+      detectedAt: "2026-07-28T12:01:00.000Z"
+    };
     plan.steps = [step];
 
     const stateFile = tempStateFile("lh-headless-handoff-", state);
@@ -353,6 +365,7 @@ describe("createFeatureSprintHeadlessSession", () => {
       ?.steps.find((item) => item.id === step.id);
     expect(reloadedStep?.importedReviewAttemptId).toBe("attempt-review-owner");
     expect(reloadedStep?.reviewCycleHandoff?.reviewAttemptId).toBe("attempt-review-owner");
+    expect(reloadedStep?.reviewCorrectionLoopStop).toEqual(step.reviewCorrectionLoopStop);
   });
 
   it("hydrates older snapshots without newer optional fields", async () => {

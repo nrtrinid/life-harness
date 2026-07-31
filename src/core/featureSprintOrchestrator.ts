@@ -1067,6 +1067,10 @@ export function updateFeatureSprintStep(
       patch.maxCorrectionAttempts !== undefined
         ? patch.maxCorrectionAttempts
         : current.maxCorrectionAttempts,
+    reviewCorrectionLoopStop:
+      patch.reviewCorrectionLoopStop !== undefined
+        ? patch.reviewCorrectionLoopStop
+        : current.reviewCorrectionLoopStop,
     promptLocalization:
       patch.promptLocalization !== undefined
         ? patch.promptLocalization
@@ -1953,6 +1957,36 @@ export function normalizeFeatureSprintStep(
     next.importedReviewAttemptId = importedOwner;
   } else {
     delete next.importedReviewAttemptId;
+  }
+
+  const loopStop = step.reviewCorrectionLoopStop;
+  if (
+    loopStop?.reason === "non_converging" &&
+    loopStop.planId?.trim() &&
+    loopStop.taskId?.trim() &&
+    loopStop.stepId?.trim() &&
+    Number.isFinite(loopStop.clarifiedSpecRevision) &&
+    Number.isFinite(loopStop.correctionCycle) &&
+    loopStop.importedReviewAttemptId?.trim() &&
+    loopStop.repeatedFindingFingerprint?.trim() &&
+    Array.isArray(loopStop.reviewAttemptIds)
+  ) {
+    next.reviewCorrectionLoopStop = {
+      reason: "non_converging",
+      planId: loopStop.planId.trim(),
+      taskId: loopStop.taskId.trim(),
+      stepId: loopStop.stepId.trim(),
+      clarifiedSpecRevision: Math.floor(loopStop.clarifiedSpecRevision),
+      correctionCycle: Math.max(0, Math.floor(loopStop.correctionCycle)),
+      importedReviewAttemptId: loopStop.importedReviewAttemptId.trim(),
+      repeatedFindingFingerprint: loopStop.repeatedFindingFingerprint.trim(),
+      reviewAttemptIds: [
+        ...new Set(loopStop.reviewAttemptIds.map((item) => item?.trim()).filter(Boolean))
+      ],
+      detectedAt: loopStop.detectedAt?.trim() || step.updatedAt
+    };
+  } else {
+    delete next.reviewCorrectionLoopStop;
   }
 
   return next;

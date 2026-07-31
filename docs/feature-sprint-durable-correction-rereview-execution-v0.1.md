@@ -61,16 +61,19 @@ therefore makes that rereview—not the initial review—the next correction own
 ## Bounded UI composition
 
 Card Detail keeps worker and reviewer output visible for audit. After an initial
-automatically imported `needs_changes`, it may compose one correction launch,
-proof ingestion, targeted rereview launch, and rereview import. It stops after
-that rereview:
+automatically imported `needs_changes`, it delegates correction, proof
+ingestion, targeted rereview, and verdict import to the shared bounded-loop
+controller:
 
 - `accepted` exposes the accepted Next Legal Action;
-- `needs_changes` exposes `launch_correction` without launching cycle two;
+- later `needs_changes` repeats only while the authoritative correction budget permits;
 - `blocked` exposes the existing human hold.
 
 Manual handoff copy, output save/normalize, Review Import, and Check status
 remain recovery controls.
+
+See [bounded review-correction loop](feature-sprint-bounded-review-correction-loop-v0.1.md)
+for multi-cycle, restart, nonconvergence, and duplicate-invocation behavior.
 
 ## Recovery and acceptance coverage
 
@@ -83,9 +86,8 @@ Headless persisted-state tests cover accepted rereview, repeated
 attempt/history counts, and replay equality. Playwright dogfood covers the Card
 Detail bounded composition with mock envelopes.
 
-## Remaining work
+## Next milestone
 
-The next slice may add a separately authorized bounded review/correction loop
-controller. This slice does not add unlimited loops, automatic cycle two,
-general autonomy policy, operator leases, Git automation, task advancement, or
-run-to-terminal behavior.
+Validate the actual local worker through
+`local-worker-capability-gate-v0.1` with the currently reliable OpenVINO 8B
+model before further Sprint Builder control-plane expansion.
