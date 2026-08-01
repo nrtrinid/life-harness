@@ -46,6 +46,8 @@ def _settings(*, native: bool) -> Settings:
         critic_context_max_chars=base.critic_context_max_chars,
         real_model_bench_enabled=base.real_model_bench_enabled,
         memory_rag_enabled=base.memory_rag_enabled,
+        pipeline_max_waiters=base.pipeline_max_waiters,
+        pipeline_admission_wait_seconds=base.pipeline_admission_wait_seconds,
     )
 
 

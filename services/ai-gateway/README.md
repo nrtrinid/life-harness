@@ -379,7 +379,7 @@ SSE streaming variant of Raw Lab. Emits `data: {"chunk": "..."}` events, then a 
 
 Dedicated coding text lane (not Raw Lab). Non-stream JSON vs typed SSE (`start` / `delta` / `done` / `error`). Logical slot `coding_fast` shares the physical `companion_fast` OpenVINO backend.
 
-**Pipeline ownership:** only one `pipeline.generate` may run per physical backend. A second generation while a worker is still alive is rejected with a temporary busy / `ProviderNotReadyError` (not presented as missing weights). Timeout and client disconnect request cancellation but keep ownership until the worker exits. Health/readiness do not take ownership.
+**Pipeline ownership:** only one `pipeline.generate` may run per physical backend (`companion_fast` and `coding_fast` share that backend). Overlapping requests wait in a bounded FIFO admission queue (`SCOUT_PIPELINE_MAX_WAITERS`, default `8`) for up to `SCOUT_PIPELINE_ADMISSION_WAIT_SECONDS` (default `60`). Queue overflow or wait expiry returns temporary busy / `ProviderNotReadyError` (HTTP 503). Set either knobs to `0` for legacy immediate-busy rejection. Timeout and client disconnect request cancellation but keep ownership until the worker exits; waiters cancelled while queued are removed without consuming a generation slot. Health/readiness do not take ownership.
 
 **Streaming capability:** feature-detected (`TextStreamer`, `StreamingStatus`, `streamer=` support). Missing or unconfirmable streaming APIs fail the stream route clearly; non-streaming coding and companion remain available.
 

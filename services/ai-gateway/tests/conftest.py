@@ -43,6 +43,8 @@ def _clear_gateway_caches():
     os.environ["SCOUT_PROVIDER"] = "mock"
     os.environ.pop("SCOUT_DEEP_ENABLED", None)
     os.environ.pop("SCOUT_MODEL_PATH", None)
+    os.environ.pop("SCOUT_PIPELINE_MAX_WAITERS", None)
+    os.environ.pop("SCOUT_PIPELINE_ADMISSION_WAIT_SECONDS", None)
     yield
     get_provider.cache_clear()
     get_slot_manager.cache_clear()

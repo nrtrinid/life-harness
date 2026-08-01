@@ -69,6 +69,13 @@ def _settings(**overrides) -> Settings:
         memory_rag_enabled=overrides.pop(
             "memory_rag_enabled", base.memory_rag_enabled
         ),
+        pipeline_max_waiters=overrides.pop(
+            "pipeline_max_waiters", base.pipeline_max_waiters
+        ),
+        pipeline_admission_wait_seconds=overrides.pop(
+            "pipeline_admission_wait_seconds",
+            base.pipeline_admission_wait_seconds,
+        ),
         **overrides,
     )
 

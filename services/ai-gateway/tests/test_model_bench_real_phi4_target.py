@@ -208,6 +208,8 @@ def test_check_real_phi4_critic_available_requires_bench_flag():
         critic_context_max_chars=1800,
         real_model_bench_enabled=False,
         memory_rag_enabled=False,
+        pipeline_max_waiters=8,
+        pipeline_admission_wait_seconds=60.0,
     )
     ok, reason = check_real_phi4_critic_available(settings)
     assert not ok

@@ -151,6 +151,10 @@ class Settings:
 
     memory_rag_enabled: bool
 
+    pipeline_max_waiters: int
+
+    pipeline_admission_wait_seconds: float
+
     @classmethod
 
     def from_env(cls) -> "Settings":
@@ -273,6 +277,12 @@ class Settings:
             real_model_bench_enabled=_env_flag("SCOUT_REAL_MODEL_BENCH", False),
 
             memory_rag_enabled=_env_flag("SCOUT_MEMORY_RAG_ENABLED", False),
+
+            pipeline_max_waiters=int(os.getenv("SCOUT_PIPELINE_MAX_WAITERS", "8")),
+
+            pipeline_admission_wait_seconds=float(
+                os.getenv("SCOUT_PIPELINE_ADMISSION_WAIT_SECONDS", "60")
+            ),
 
         )
 

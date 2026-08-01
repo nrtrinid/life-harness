@@ -298,7 +298,8 @@ def test_non_stream_route_still_rejects_stream_flag(client: TestClient) -> None:
 
 
 def test_pipeline_ownership_timeout_blocks_second() -> None:
-    ownership = PipelineOwnership()
+    # Legacy reject-fast admission (wait=0) preserves immediate busy while owner holds.
+    ownership = PipelineOwnership(max_waiters=0, admission_wait_seconds=0.0)
     release_first = threading.Event()
     first_started = threading.Event()
     waiter_done = threading.Event()
@@ -395,9 +396,9 @@ def test_shared_backend_serialization_with_ownership() -> None:
             except ProviderNotReadyError as exc:
                 results.append(str(exc))
 
-    # One succeeds; the other may be busy or also succeed sequentially.
+    # With admission defaults, both may complete sequentially; exclusive generate holds.
     assert max_concurrent == 1
-    assert any(r == "ok" for r in results)
+    assert results.count("ok") == 2
 
 
 def test_detect_streaming_capability_reports_tuple() -> None:
@@ -495,7 +496,7 @@ def test_queue_full_worker_raises_releases_ownership() -> None:
 
 
 def test_cancel_while_queue_full_releases_after_worker_exit() -> None:
-    ownership = PipelineOwnership()
+    ownership = PipelineOwnership(max_waiters=0, admission_wait_seconds=0.0)
     cancel_event = threading.Event()
     started = threading.Event()
     release = threading.Event()

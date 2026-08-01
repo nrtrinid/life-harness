@@ -307,6 +307,8 @@ def test_coding_fast_shares_companion_backend_instance() -> None:
         critic_context_max_chars=1800,
         real_model_bench_enabled=False,
         memory_rag_enabled=False,
+        pipeline_max_waiters=8,
+        pipeline_admission_wait_seconds=60.0,
     )
     from app.slots.manager import ModelSlotManager
     from app.slots.registry import load_slot_registry
