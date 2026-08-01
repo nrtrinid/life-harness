@@ -1,13 +1,14 @@
 import logging
 import os
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from functools import lru_cache
 
 from pathlib import Path
 
 from typing import Literal
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +21,19 @@ from app.slots.registry import ModelSlotRegistry, load_slot_registry
 ProviderName = Literal["mock", "openvino"]
 CriticSlotName = Literal["same", "secondary"]
 CriticRuntimeName = Literal["mock", "llamacpp"]
+CodingBackendName = Literal["inherit", "llama_server"]
 
 DEFAULT_CRITIC_BASE_URL = "http://127.0.0.1:8120/v1"
 DEFAULT_CRITIC_MODEL = "phi-4-reasoning-plus"
 DEFAULT_CRITIC_TIMEOUT_SECONDS = 30.0
+DEFAULT_CODING_LLAMA_BASE_URL = "http://127.0.0.1:8132"
+DEFAULT_CODING_LLAMA_MODEL = "local-qwen-coding"
+DEFAULT_CODING_LLAMA_TIMEOUT_SECONDS = 180.0
+DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
+DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_CODING_LLAMA_TIMEOUT_SECONDS = 600.0
+MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 60.0
+MAX_CODING_LLAMA_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 
@@ -72,6 +82,52 @@ def _parse_warm_slots(raw: str | None) -> tuple[str, ...]:
         return ()
 
     return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+def validate_coding_llama_base_url(raw: str) -> str:
+    """Return a normalized, syntactically loopback-only llama-server URL."""
+    value = raw.strip()
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL has an invalid port") from exc
+
+    if parsed.scheme != "http":
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must use plain HTTP")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must not contain userinfo")
+    if parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise ValueError(
+            "SCOUT_CODING_LLAMA_BASE_URL must target 127.0.0.1 or localhost"
+        )
+    if port is None:
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must include an explicit port")
+    if not 1 <= port <= 65535:
+        raise ValueError(
+            "SCOUT_CODING_LLAMA_BASE_URL port must be between 1 and 65535"
+        )
+    if parsed.path not in ("", "/"):
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must not contain a path")
+    if parsed.query:
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must not contain a query")
+    if parsed.fragment:
+        raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must not contain a fragment")
+    return f"http://{parsed.hostname}:{port}"
+
+
+def _positive_float_env(name: str, default: float, maximum: float) -> float:
+    value = float(os.getenv(name, str(default)))
+    if not 0 < value <= maximum:
+        raise ValueError(f"{name} must be > 0 and <= {maximum:g}")
+    return value
+
+
+def _positive_int_env(name: str, default: int, maximum: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not 0 < value <= maximum:
+        raise ValueError(f"{name} must be > 0 and <= {maximum}")
+    return value
 
 
 
@@ -151,6 +207,16 @@ class Settings:
 
     memory_rag_enabled: bool
 
+    coding_backend: CodingBackendName = "inherit"
+    coding_llama_base_url: str = DEFAULT_CODING_LLAMA_BASE_URL
+    coding_llama_model: str = DEFAULT_CODING_LLAMA_MODEL
+    coding_llama_timeout_seconds: float = DEFAULT_CODING_LLAMA_TIMEOUT_SECONDS
+    coding_llama_connect_timeout_seconds: float = (
+        DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS
+    )
+    coding_llama_max_response_bytes: int = DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES
+    coding_llama_api_key: str | None = field(default=None, repr=False)
+
     @classmethod
 
     def from_env(cls) -> "Settings":
@@ -158,6 +224,38 @@ class Settings:
         raw_provider = os.getenv("SCOUT_PROVIDER", "mock").lower()
 
         provider: ProviderName = "openvino" if raw_provider == "openvino" else "mock"
+
+        raw_coding_backend = os.getenv("SCOUT_CODING_BACKEND", "inherit").lower()
+        if raw_coding_backend not in ("inherit", "llama_server"):
+            raise ValueError(
+                "SCOUT_CODING_BACKEND must be one of: inherit, llama_server"
+            )
+        coding_backend: CodingBackendName = raw_coding_backend  # type: ignore[assignment]
+        coding_llama_base_url = validate_coding_llama_base_url(
+            os.getenv(
+                "SCOUT_CODING_LLAMA_BASE_URL", DEFAULT_CODING_LLAMA_BASE_URL
+            )
+        )
+        coding_llama_model = os.getenv(
+            "SCOUT_CODING_LLAMA_MODEL", DEFAULT_CODING_LLAMA_MODEL
+        ).strip()
+        if not coding_llama_model:
+            raise ValueError("SCOUT_CODING_LLAMA_MODEL must be non-empty")
+        coding_llama_timeout_seconds = _positive_float_env(
+            "SCOUT_CODING_LLAMA_TIMEOUT_SECONDS",
+            DEFAULT_CODING_LLAMA_TIMEOUT_SECONDS,
+            MAX_CODING_LLAMA_TIMEOUT_SECONDS,
+        )
+        coding_llama_connect_timeout_seconds = _positive_float_env(
+            "SCOUT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS",
+            DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS,
+            MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS,
+        )
+        if coding_llama_connect_timeout_seconds > coding_llama_timeout_seconds:
+            raise ValueError(
+                "SCOUT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS must not exceed "
+                "SCOUT_CODING_LLAMA_TIMEOUT_SECONDS"
+            )
 
         max_input_chars = int(
             os.getenv("SCOUT_MAX_INPUT_CHARS", str(DEFAULT_MAX_INPUT_CHARS))
@@ -273,6 +371,24 @@ class Settings:
             real_model_bench_enabled=_env_flag("SCOUT_REAL_MODEL_BENCH", False),
 
             memory_rag_enabled=_env_flag("SCOUT_MEMORY_RAG_ENABLED", False),
+
+            coding_backend=coding_backend,
+
+            coding_llama_base_url=coding_llama_base_url,
+
+            coding_llama_model=coding_llama_model,
+
+            coding_llama_timeout_seconds=coding_llama_timeout_seconds,
+
+            coding_llama_connect_timeout_seconds=coding_llama_connect_timeout_seconds,
+
+            coding_llama_max_response_bytes=_positive_int_env(
+                "SCOUT_CODING_LLAMA_MAX_RESPONSE_BYTES",
+                DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES,
+                MAX_CODING_LLAMA_RESPONSE_BYTES,
+            ),
+
+            coding_llama_api_key=os.getenv("SCOUT_CODING_LLAMA_API_KEY") or None,
 
         )
 
