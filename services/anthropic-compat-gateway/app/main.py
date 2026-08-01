@@ -285,12 +285,37 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             )
             return JSONResponse(content=response.model_dump(mode="json"))
 
+        upstream_events = provider.stream_events(body, scenario=scenario)
+        try:
+            first_event = next(upstream_events)
+        except PreStreamProviderError as exc:
+            upstream_events.close()
+            log_request_meta(
+                cfg,
+                request_id=request_id,
+                model=body.model,
+                scenario=scenario,
+                stream=True,
+                input_chars=input_chars,
+                message_count=len(body.messages),
+                tool_count=len(body.tools or []),
+                status=exc.status_code,
+                extra={"elapsed_ms": timer.ms()},
+            )
+            return _http_anthropic_error(
+                exc.status_code, type_=exc.error_type, message=exc.message
+            )
+        except BaseException:
+            upstream_events.close()
+            raise
+
         def event_stream() -> Iterator[bytes]:
             event_types: list[str] = []
             try:
-                for event_name, payload in provider.stream_events(
-                    body, scenario=scenario
-                ):
+                event_name, payload = first_event
+                event_types.append(event_name)
+                yield format_sse(event_name, payload).encode("utf-8")
+                for event_name, payload in upstream_events:
                     event_types.append(event_name)
                     yield format_sse(event_name, payload).encode("utf-8")
                 log_request_meta(
@@ -327,8 +352,16 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                     event_types=event_types,
                     extra={"elapsed_ms": timer.ms()},
                 )
+            finally:
+                upstream_events.close()
 
-        return StreamingResponse(event_stream(), media_type="text/event-stream")
+        stream = event_stream()
+        try:
+            return StreamingResponse(stream, media_type="text/event-stream")
+        except BaseException:
+            stream.close()
+            upstream_events.close()
+            raise
 
     return application
 
