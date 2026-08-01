@@ -46,6 +46,11 @@ from app.synthesis_models import (
 )
 from app.coding_models import CodingChatRequest, CodingChatResponse
 from app.coding_chat import run_coding_chat
+from app.coding_provider import (
+    CodingProvider,
+    coding_backend_health,
+    create_coding_provider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +109,12 @@ def get_provider() -> TranscriptProvider:
     return create_provider(get_settings())
 
 
+@lru_cache
+def get_coding_provider() -> CodingProvider:
+    settings = get_settings()
+    return create_coding_provider(settings, get_provider())
+
+
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     settings = get_settings()
@@ -118,6 +129,7 @@ def health() -> HealthResponse:
         device=ph.device,
         message=ph.message,
         slots=get_slot_manager().slot_health(),
+        coding=coding_backend_health(settings, get_coding_provider()),
         budget={
             "max_input_chars": settings.max_input_chars,
             "raw_lab_max_input_chars": settings.raw_lab_max_input_chars,
@@ -267,7 +279,7 @@ def coding_chat_endpoint(request: CodingChatRequest) -> CodingChatResponse:
             status_code=422,
             detail="stream=true is not supported on /ai/coding/chat; use /ai/coding/chat/stream",
         )
-    provider = get_provider()
+    provider = get_coding_provider()
     logger.info(
         "coding_chat provider=%s model_alias=%s message_count=%d stream=%s",
         provider.name,
@@ -281,13 +293,15 @@ def coding_chat_endpoint(request: CodingChatRequest) -> CodingChatResponse:
         raise HTTPException(status_code=422, detail=exc.message) from exc
     except ProviderNotReadyError as exc:
         raise HTTPException(status_code=503, detail=exc.message) from exc
+    except ProviderParseError as exc:
+        raise HTTPException(status_code=502, detail=exc.message) from exc
 
 @app.post("/ai/coding/chat/stream")
 def coding_chat_stream_endpoint(request: CodingChatRequest) -> StreamingResponse:
     """True incremental coding SSE — typed events, not Raw Lab chunk contract."""
     from app.coding_stream import iter_coding_chat_sse
 
-    provider = get_provider()
+    provider = get_coding_provider()
     logger.info(
         "coding_chat_stream provider=%s model_alias=%s message_count=%d",
         provider.name,

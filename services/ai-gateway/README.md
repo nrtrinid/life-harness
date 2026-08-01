@@ -377,7 +377,11 @@ SSE streaming variant of Raw Lab. Emits `data: {"chunk": "..."}` events, then a 
 
 ### `POST /ai/coding/chat` and `POST /ai/coding/chat/stream`
 
-Dedicated coding text lane (not Raw Lab). Non-stream JSON vs typed SSE (`start` / `delta` / `done` / `error`). Logical slot `coding_fast` shares the physical `companion_fast` OpenVINO backend.
+Dedicated coding text lane (not Raw Lab). Non-stream JSON vs typed SSE (`start` / `delta` / `done` / `error`). With the default `SCOUT_CODING_BACKEND=inherit`, the existing selected provider behavior is preserved; `coding_fast` continues sharing the physical `companion_fast` OpenVINO backend when `SCOUT_PROVIDER=openvino`.
+
+Set `SCOUT_CODING_BACKEND=llama_server` to route only these coding endpoints to an externally managed OpenAI-compatible llama-server at `POST /v1/chat/completions`. Companion, Raw Lab, critics, synthesis, embeddings, and all other endpoints remain on `SCOUT_PROVIDER`. Explicit selection is fail-closed: failures never fall back to mock or OpenVINO. Targets are restricted to plain HTTP on `127.0.0.1` or `localhost`; redirects, LAN/public hosts, userinfo, queries, fragments, and paths are rejected. The gateway never launches a process, loads a model, or downloads weights.
+
+Port `8132` is reserved for the external coding llama-server. The repository already assigns `8111` to ai-gateway, `8120`/`8121` to critic paths, `8122` to Job Scout, `8123` to the Job Scout launcher/model-slot plans, `8127` to Feature Sprint runner, and `8131` to ACGW.
 
 **Pipeline ownership:** only one `pipeline.generate` may run per physical backend. A second generation while a worker is still alive is rejected with a temporary busy / `ProviderNotReadyError` (not presented as missing weights). Timeout and client disconnect request cancellation but keep ownership until the worker exits. Health/readiness do not take ownership.
 
@@ -386,6 +390,8 @@ Dedicated coding text lane (not Raw Lab). Non-stream JSON vs typed SSE (`start` 
 **Structured tools (Slice C1):** Typed tool definitions and content blocks on `/ai/coding/chat`. Deterministic fake tool responses when `SCOUT_PROVIDER=mock` only — see `app/coding_fake_backend.py`. Test-only scenario markers (`__CODING_TOOL_CALL__`, etc.) are interpreted exclusively by the mock fake backend; OpenVINO never reads them. The OpenVINO production path rejects tool-enabled requests until Slice C2. Tool streaming is deferred to Slice C3. Neither gateway executes tools.
 
 **JSON Schema subset (C1 tool `input_schema`):** object root with `type`, `properties`, `required`, `items`, `enum`, `additionalProperties` (boolean or nested object schema). Types: `string`, `number`, `integer`, `boolean`, `object`, `array`, `null`. Rejected: `anyOf`, `oneOf`, `allOf`, and schemas exceeding size/nesting limits. Argument validation uses a bounded draft-7 subset implementation in `app/coding_tools_schema.py` — not full JSON Schema compliance and not a claim that Qwen chat templates accept every C1-valid schema. Schemas, arguments, and tool results are not logged.
+
+When `SCOUT_CODING_BACKEND=llama_server`, every tool-bearing request is rejected before external inference. No `tools` or tool transcript blocks are sent upstream, and no tool-call parsing or execution is provided. Inherited mock tool behavior and the existing OpenVINO rejection remain unchanged.
 
 ## Model slot catalog (`models.yaml`)
 
@@ -439,6 +445,13 @@ Requirements: gateway and llama-server must already be running; model files are 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SCOUT_PROVIDER` | `mock` | `mock` or `openvino` |
+| `SCOUT_CODING_BACKEND` | `inherit` | `inherit` preserves global provider behavior for coding; `llama_server` routes only coding endpoints to external loopback HTTP with no fallback |
+| `SCOUT_CODING_LLAMA_BASE_URL` | `http://127.0.0.1:8132` | External coding llama-server origin; plain HTTP loopback with an explicit port only (`8132` is reserved for this role) |
+| `SCOUT_CODING_LLAMA_MODEL` | `local-qwen-coding` | Configured OpenAI-wire model alias; callers cannot redirect it with their public model alias |
+| `SCOUT_CODING_LLAMA_TIMEOUT_SECONDS` | `180` | Bounded overall coding request budget (maximum 600 seconds) |
+| `SCOUT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS` | `5` | Bounded connection budget (maximum 60 seconds and no greater than total timeout) |
+| `SCOUT_CODING_LLAMA_MAX_RESPONSE_BYTES` | `2097152` | Maximum non-stream or streamed upstream response bytes (maximum 16 MiB) |
+| `SCOUT_CODING_LLAMA_API_KEY` | *(unset)* | Optional Bearer token; omitted from health and logs |
 | `SCOUT_HOST` | `127.0.0.1` | Bind host (localhost only) |
 | `SCOUT_PORT` | `8111` | Bind port |
 | `SCOUT_MODEL_PATH` | `models/qwen3-8b-int4-ov` | Local OpenVINO model directory (overrides `companion_fast` path in registry) |
@@ -471,6 +484,30 @@ Requirements: gateway and llama-server must already be running; model files are 
 | `SCOUT_LLAMA_API_KEY` | *(unset)* | Optional Bearer token for llama-server |
 | `SCOUT_CHAT_HARNESS_NATIVE_CHAT` | `false` | Experimental native chat template for Chat Harness (OpenVINO). When enabled, fast/deliberate uses native chat; deep mode uses native chat for the **initial draft only** (critic + optional revision remain single-prompt). |
 | `SCOUT_MEMORY_RAG_ENABLED` | `false` | **Mock-only** memory/RAG spine (`app/retrieval/`). Does **not** enable real retrieval or embeddings. When `true`, runs deterministic token-overlap test ranking via `retrieve_memory_evidence()` only — still **not wired into Chat Harness** or any HTTP route. |
+
+### Future external coding smoke (manual hardware gate)
+
+The server is operator-managed and must bind to loopback. This example assumes a compatible model is already available; it does not download or select one:
+
+```powershell
+# Terminal 1 - illustrative only
+llama-server -m <coding-model.gguf> --host 127.0.0.1 --port 8132
+
+# Terminal 2 - ai-gateway
+$env:SCOUT_PROVIDER="mock"
+$env:SCOUT_CODING_BACKEND="llama_server"
+$env:SCOUT_CODING_LLAMA_MODEL="local-qwen-coding"
+uvicorn app.main:app --host 127.0.0.1 --port 8111
+
+Invoke-RestMethod http://127.0.0.1:8111/health
+Invoke-RestMethod http://127.0.0.1:8111/ai/coding/chat -Method Post `
+  -ContentType "application/json" `
+  -Body '{"model_alias":"coding_fast","messages":[{"role":"user","content":"Reply with OK."}]}'
+```
+
+`/health.coding` reports the selected backend, configured alias and endpoint, readiness state, and a body-free safe failure reason. A coding-server outage does not mark unrelated Companion routes unavailable. Text-only non-stream and genuine SSE stream requests are supported; tools are deferred.
+
+No real llama-server, model, OpenVINO runtime, A770, or GPU is exercised by the automated tests. SYCL versus Vulkan remains unresolved. The exact next hardware gate is a B70 run with an operator-provided coding model: verify `/health.coding`, non-stream text, multi-delta SSE, cancellation/recovery, context-limit and overload normalization, and record latency/VRAM/runtime observations before choosing SYCL or Vulkan.
 
 ## Privacy
 

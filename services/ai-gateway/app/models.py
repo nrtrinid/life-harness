@@ -97,6 +97,15 @@ class GatewayBudgetLimits(StrictModel):
     timeout_seconds: float
 
 
+class CodingBackendHealth(StrictModel):
+    backend: Literal["inherit", "llama_server"]
+    model_alias: str | None = None
+    endpoint: str | None = None
+    ready: bool
+    state: Literal["ready", "offline", "unhealthy", "invalid_configuration"]
+    message: str | None = None
+
+
 class HealthResponse(StrictModel):
     status: HealthStatus
     provider: ProviderKind
@@ -105,6 +114,7 @@ class HealthResponse(StrictModel):
     device: str | None = None
     message: str | None = None
     slots: dict[str, SlotHealthEntry] | None = None
+    coding: CodingBackendHealth | None = None
     budget: GatewayBudgetLimits
 
 
