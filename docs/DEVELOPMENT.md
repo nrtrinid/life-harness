@@ -47,6 +47,25 @@ uvicorn app.main:app --host 127.0.0.1 --port 8111
 
 Then open **Ask** or **Raw Lab** in the app. Default gateway URL: `http://127.0.0.1:8111`.
 
+## Optional: Anthropic-compat gateway (Claude Code)
+
+`services/anthropic-compat-gateway` is a local, mock-first Anthropic Messages-API-compatible
+gateway for Claude Code experiments (`127.0.0.1:8131`, `ACGW_*`). Real inference is fail-closed
+by default (`ACGW_ENABLE_REAL` stays rejected at startup); the local-coding and Raw Lab bridge
+providers are also disabled by default and require explicit `ACGW_ENABLE_*` flags. See
+[`services/anthropic-compat-gateway/README.md`](../services/anthropic-compat-gateway/README.md)
+for configuration, mock Claude Code smoke, and the **A770 text-only gate** command sequence.
+No root npm scripts are required — all commands are service-local:
+
+```powershell
+cd services/anthropic-compat-gateway
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e ".[dev]"
+$env:ACGW_AUTH_TOKEN="acgw-local-dev"
+uvicorn app.main:app --host 127.0.0.1 --port 8131
+```
+
 ## Verify (run before finishing a task)
 
 ```bash

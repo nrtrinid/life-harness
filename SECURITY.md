@@ -23,6 +23,7 @@ No auth, no cloud sync, no multi-tenant data
 |---------|------|-------|
 | `services/ai-gateway` | `127.0.0.1:8111` | Do not expose to LAN/WAN without reviewing prompt logging |
 | `services/job-scout-runner` | `127.0.0.1:8122` | Fetches only user-configured approved URLs |
+| `services/anthropic-compat-gateway` | `127.0.0.1:8131` | Mock-only Anthropic Messages gateway for Claude Code; real inference and local-coding/Raw-Lab bridges are fail-closed by default; bodies logged only if `ACGW_LOG_BODIES=1` |
 
 ## Reporting
 
