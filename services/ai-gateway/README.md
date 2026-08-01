@@ -381,7 +381,7 @@ Dedicated coding text lane (not Raw Lab). Non-stream JSON vs typed SSE (`start` 
 
 Set `SCOUT_CODING_BACKEND=llama_server` to route only these coding endpoints to an externally managed OpenAI-compatible llama-server at `POST /v1/chat/completions`. Companion, Raw Lab, critics, synthesis, embeddings, and all other endpoints remain on `SCOUT_PROVIDER`. Explicit selection is fail-closed: failures never fall back to mock or OpenVINO. Targets are restricted to plain HTTP on `127.0.0.1` or `localhost`; redirects, LAN/public hosts, userinfo, queries, fragments, and paths are rejected. The gateway never launches a process, loads a model, or downloads weights.
 
-Port `8132` is reserved for the external coding llama-server. The repository already assigns `8111` to ai-gateway, `8120`/`8121` to critic paths, `8122` to Job Scout, `8123` to the Job Scout launcher/model-slot plans, `8127` to Feature Sprint runner, and `8131` to ACGW.
+Port `8132` is reserved for the external coding llama-server. The repository already assigns `8111` to ai-gateway, `8120`/`8121` to critic paths, `8122` to Job Scout, `8123` to the Job Scout launcher/model-slot plans, `8127` to Feature Sprint runner, and `8131` to ACGW. This backend assumes the external server exposes exactly one coding model; `/health` is accepted only when its small JSON response is an object with `status: "ok"`.
 
 **Pipeline ownership:** only one `pipeline.generate` may run per physical backend. A second generation while a worker is still alive is rejected with a temporary busy / `ProviderNotReadyError` (not presented as missing weights). Timeout and client disconnect request cancellation but keep ownership until the worker exits. Health/readiness do not take ownership.
 

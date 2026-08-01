@@ -6,9 +6,10 @@ import codecs
 import json
 import logging
 import re
+import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import httpx
@@ -40,10 +41,73 @@ LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
 )
 _SSE_BOUNDARY_RE = re.compile(r"\r?\n\r?\n")
+CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES = 4096
 
 
 class _ResponseTooLargeError(Exception):
     pass
+
+
+class _WallClockDeadline:
+    """Actively close the current HTTP resource when a request budget expires."""
+
+    def __init__(self, seconds: float) -> None:
+        self._seconds = seconds
+        self._expired = threading.Event()
+        self._lock = threading.Lock()
+        self._closer: Callable[[], None] | None = None
+        self._timer: threading.Timer | None = None
+
+    @property
+    def expired(self) -> bool:
+        return self._expired.is_set()
+
+    def __enter__(self) -> _WallClockDeadline:
+        self._timer = threading.Timer(self._seconds, self._expire)
+        self._timer.name = "coding-llama-deadline"
+        self._timer.daemon = True
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        timer = self._timer
+        if timer is not None:
+            timer.cancel()
+            if threading.current_thread() is not timer:
+                timer.join()
+        with self._lock:
+            self._closer = None
+
+    def set_closer(self, closer: Callable[[], None]) -> None:
+        close_now = False
+        with self._lock:
+            if self._expired.is_set():
+                close_now = True
+            else:
+                self._closer = closer
+        if close_now:
+            self._safe_close(closer)
+
+    def check(self) -> None:
+        if self._expired.is_set():
+            raise ProviderNotReadyError("coding llama-server request timed out")
+
+    def _expire(self) -> None:
+        closer: Callable[[], None] | None
+        with self._lock:
+            if self._expired.is_set():
+                return
+            self._expired.set()
+            closer = self._closer
+        if closer is not None:
+            self._safe_close(closer)
+
+    @staticmethod
+    def _safe_close(closer: Callable[[], None]) -> None:
+        try:
+            closer()
+        except Exception:
+            pass
 
 
 def _new_response_id() -> str:
@@ -77,21 +141,29 @@ def _client(settings: Settings, *, health: bool = False) -> httpx.Client:
         timeout=_timeout(settings, health=health),
         follow_redirects=False,
         trust_env=False,
+        verify=False,
     )
 
 
-def _check_deadline(deadline: float) -> None:
-    if time.monotonic() > deadline:
-        raise ProviderNotReadyError("coding llama-server request timed out")
+def _close_response_and_client(
+    response: httpx.Response, client: httpx.Client
+) -> None:
+    try:
+        response.close()
+    finally:
+        client.close()
 
 
-def _read_limited(response: httpx.Response, limit: int, deadline: float) -> bytes:
+def _read_limited(
+    response: httpx.Response, limit: int, deadline: _WallClockDeadline
+) -> bytes:
     body = bytearray()
     for chunk in response.iter_bytes():
-        _check_deadline(deadline)
+        deadline.check()
         body.extend(chunk)
         if len(body) > limit:
             raise _ResponseTooLargeError
+    deadline.check()
     return bytes(body)
 
 
@@ -121,7 +193,7 @@ def _raise_for_status(
     response: httpx.Response,
     *,
     settings: Settings,
-    deadline: float,
+    deadline: _WallClockDeadline,
 ) -> None:
     status = response.status_code
     if 200 <= status < 300:
@@ -137,20 +209,23 @@ def _raise_for_status(
 
 
 def _parse_usage(value: Any) -> CodingUsage:
-    if not isinstance(value, dict):
+    if value is None:
         return CodingUsage()
-    input_tokens = value.get("prompt_tokens", 0)
-    output_tokens = value.get("completion_tokens", 0)
+    if not isinstance(value, dict):
+        raise ProviderParseError("llama-server returned malformed usage metadata")
+    input_tokens = value.get("prompt_tokens")
+    output_tokens = value.get("completion_tokens")
+    for count in (input_tokens, output_tokens):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ProviderParseError("llama-server returned malformed usage metadata")
     return CodingUsage(
-        input_tokens=input_tokens if isinstance(input_tokens, int) and input_tokens >= 0 else 0,
-        output_tokens=(
-            output_tokens if isinstance(output_tokens, int) and output_tokens >= 0 else 0
-        ),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
 
 
 def _stop_reason(value: Any) -> str:
-    if value in (None, "stop"):
+    if value == "stop":
         return "end_turn"
     if value == "length":
         return "max_tokens"
@@ -263,28 +338,76 @@ class LlamaServerCodingProvider:
         self._health_url = f"{settings.coding_llama_base_url}/health"
 
     def health(self) -> CodingBackendHealth:
+        deadline = _WallClockDeadline(
+            min(self._settings.coding_llama_timeout_seconds, 2.0)
+        )
         try:
-            with _client(self._settings, health=True) as client:
-                response = client.get(
-                    self._health_url,
-                    headers=_headers(self._settings),
-                )
-                if 200 <= response.status_code < 300:
-                    return CodingBackendHealth(
-                        backend="llama_server",
-                        model_alias=self._settings.coding_llama_model,
-                        endpoint=self._settings.coding_llama_base_url,
-                        ready=True,
-                        state="ready",
-                    )
+            with deadline:
+                with _client(self._settings, health=True) as client:
+                    deadline.set_closer(client.close)
+                    deadline.check()
+                    with client.stream(
+                        "GET", self._health_url, headers=_headers(self._settings)
+                    ) as response:
+                        deadline.set_closer(
+                            lambda: _close_response_and_client(response, client)
+                        )
+                        deadline.check()
+                        if not 200 <= response.status_code < 300:
+                            return CodingBackendHealth(
+                                backend="llama_server",
+                                model_alias=self._settings.coding_llama_model,
+                                endpoint=self._settings.coding_llama_base_url,
+                                ready=False,
+                                state="unhealthy",
+                                message=(
+                                    "llama-server health probe failed "
+                                    f"(HTTP {response.status_code})"
+                                ),
+                            )
+                        body = _read_limited(
+                            response,
+                            CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES,
+                            deadline,
+                        )
+            try:
+                parsed = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("status") == "ok":
                 return CodingBackendHealth(
                     backend="llama_server",
                     model_alias=self._settings.coding_llama_model,
                     endpoint=self._settings.coding_llama_base_url,
-                    ready=False,
-                    state="unhealthy",
-                    message=f"llama-server health probe failed (HTTP {response.status_code})",
+                    ready=True,
+                    state="ready",
                 )
+            return CodingBackendHealth(
+                backend="llama_server",
+                model_alias=self._settings.coding_llama_model,
+                endpoint=self._settings.coding_llama_base_url,
+                ready=False,
+                state="unhealthy",
+                message="llama-server health probe returned an invalid body",
+            )
+        except _ResponseTooLargeError:
+            return CodingBackendHealth(
+                backend="llama_server",
+                model_alias=self._settings.coding_llama_model,
+                endpoint=self._settings.coding_llama_base_url,
+                ready=False,
+                state="unhealthy",
+                message="llama-server health probe exceeded size limit",
+            )
+        except ProviderNotReadyError:
+            return CodingBackendHealth(
+                backend="llama_server",
+                model_alias=self._settings.coding_llama_model,
+                endpoint=self._settings.coding_llama_base_url,
+                ready=False,
+                state="offline",
+                message="llama-server is offline or timed out",
+            )
         except (httpx.ConnectError, httpx.TimeoutException):
             return CodingBackendHealth(
                 backend="llama_server",
@@ -300,33 +423,57 @@ class LlamaServerCodingProvider:
                 model_alias=self._settings.coding_llama_model,
                 endpoint=self._settings.coding_llama_base_url,
                 ready=False,
-                state="unhealthy",
-                message="llama-server health probe failed",
+                state="offline" if deadline.expired else "unhealthy",
+                message=(
+                    "llama-server is offline or timed out"
+                    if deadline.expired
+                    else "llama-server health probe failed"
+                ),
             )
 
     def coding_chat(self, request: CodingChatRequest) -> CodingChatResponse:
         payload = _payload(request, self._settings, stream=False)
         started = time.monotonic()
-        deadline = started + self._settings.coding_llama_timeout_seconds
+        deadline = _WallClockDeadline(self._settings.coding_llama_timeout_seconds)
         try:
-            with _client(self._settings) as client:
-                with client.stream(
-                    "POST", self._chat_url, json=payload, headers=_headers(self._settings)
-                ) as response:
-                    _raise_for_status(response, settings=self._settings, deadline=deadline)
-                    body = _read_limited(
-                        response,
-                        self._settings.coding_llama_max_response_bytes,
-                        deadline,
-                    )
+            with deadline:
+                with _client(self._settings) as client:
+                    deadline.set_closer(client.close)
+                    deadline.check()
+                    with client.stream(
+                        "POST",
+                        self._chat_url,
+                        json=payload,
+                        headers=_headers(self._settings),
+                    ) as response:
+                        deadline.set_closer(
+                            lambda: _close_response_and_client(response, client)
+                        )
+                        deadline.check()
+                        _raise_for_status(
+                            response, settings=self._settings, deadline=deadline
+                        )
+                        body = _read_limited(
+                            response,
+                            self._settings.coding_llama_max_response_bytes,
+                            deadline,
+                        )
             result = _parse_non_stream(body, request)
         except _ResponseTooLargeError as exc:
             raise ProviderParseError("llama-server coding response exceeded size limit") from exc
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            if deadline.expired:
+                raise ProviderNotReadyError(
+                    "coding llama-server request timed out"
+                ) from exc
             raise ProviderNotReadyError("coding llama-server is unavailable") from exc
         except httpx.TimeoutException as exc:
             raise ProviderNotReadyError("coding llama-server request timed out") from exc
         except httpx.HTTPError as exc:
+            if deadline.expired:
+                raise ProviderNotReadyError(
+                    "coding llama-server request timed out"
+                ) from exc
             raise ProviderNotReadyError("coding llama-server request failed") from exc
         logger.info(
             "coding_llama_complete stream=false elapsed_ms=%d reason=%s output_tokens=%d",
@@ -394,65 +541,99 @@ class LlamaServerCodingProvider:
     def _coding_chat_stream(self, request: CodingChatRequest) -> Iterator[str]:
         payload = _payload(request, self._settings, stream=True)
         started = time.monotonic()
-        deadline = started + self._settings.coding_llama_timeout_seconds
-        with _client(self._settings) as client:
-            with client.stream(
-                "POST", self._chat_url, json=payload, headers=_headers(self._settings)
-            ) as response:
-                _raise_for_status(response, settings=self._settings, deadline=deadline)
-                yield _sse(
-                    {
-                        "type": "start",
-                        "id": _new_response_id(),
-                        "model_alias": request.model_alias,
-                    }
-                )
-                parts: list[str] = []
-                usage = CodingUsage()
-                finish_reason: Any = None
-                saw_done = False
-                for data in _sse_data_frames(
-                    response.iter_bytes(),
-                    max_bytes=self._settings.coding_llama_max_response_bytes,
-                ):
-                    _check_deadline(deadline)
-                    if data == "[DONE]":
-                        saw_done = True
-                        break
-                    try:
-                        frame = json.loads(data)
-                    except json.JSONDecodeError as exc:
-                        raise ProviderParseError(
-                            "llama-server returned malformed SSE JSON"
-                        ) from exc
-                    if not isinstance(frame, dict):
-                        raise ProviderParseError("llama-server SSE frame must be an object")
-                    if "usage" in frame:
-                        usage = _parse_usage(frame.get("usage"))
-                    choices = frame.get("choices")
-                    if choices == []:
-                        continue
-                    if not isinstance(choices, list) or not choices:
-                        raise ProviderParseError("llama-server SSE frame has no choices")
-                    choice = choices[0]
-                    if not isinstance(choice, dict):
-                        raise ProviderParseError("llama-server SSE choice is malformed")
-                    delta = choice.get("delta")
-                    if not isinstance(delta, dict):
-                        raise ProviderParseError("llama-server SSE delta is malformed")
-                    content = delta.get("content")
-                    if content is not None and not isinstance(content, str):
-                        raise ProviderParseError("llama-server SSE content is not text")
-                    if content:
-                        parts.append(content)
-                        yield _sse({"type": "delta", "text": content})
-                    if choice.get("finish_reason") is not None:
-                        finish_reason = choice["finish_reason"]
-                if not saw_done:
-                    raise ProviderParseError("llama-server coding stream ended unexpectedly")
-                if not "".join(parts).strip():
-                    raise ProviderParseError("llama-server returned empty coding output")
-                normalized_reason = _stop_reason(finish_reason)
+        deadline = _WallClockDeadline(self._settings.coding_llama_timeout_seconds)
+        try:
+            with deadline:
+                with _client(self._settings) as client:
+                    deadline.set_closer(client.close)
+                    deadline.check()
+                    with client.stream(
+                        "POST",
+                        self._chat_url,
+                        json=payload,
+                        headers=_headers(self._settings),
+                    ) as response:
+                        deadline.set_closer(
+                            lambda: _close_response_and_client(response, client)
+                        )
+                        deadline.check()
+                        _raise_for_status(
+                            response, settings=self._settings, deadline=deadline
+                        )
+                        yield _sse(
+                            {
+                                "type": "start",
+                                "id": _new_response_id(),
+                                "model_alias": request.model_alias,
+                            }
+                        )
+                        parts: list[str] = []
+                        usage = CodingUsage()
+                        finish_reason: Any = None
+                        saw_done = False
+                        for data in _sse_data_frames(
+                            response.iter_bytes(),
+                            max_bytes=self._settings.coding_llama_max_response_bytes,
+                        ):
+                            deadline.check()
+                            if data.strip() == "[DONE]":
+                                saw_done = True
+                                break
+                            try:
+                                frame = json.loads(data)
+                            except json.JSONDecodeError as exc:
+                                raise ProviderParseError(
+                                    "llama-server returned malformed SSE JSON"
+                                ) from exc
+                            if not isinstance(frame, dict):
+                                raise ProviderParseError(
+                                    "llama-server SSE frame must be an object"
+                                )
+                            if "usage" in frame and frame.get("usage") is not None:
+                                usage = _parse_usage(frame.get("usage"))
+                            choices = frame.get("choices")
+                            if choices == []:
+                                continue
+                            if not isinstance(choices, list) or not choices:
+                                raise ProviderParseError(
+                                    "llama-server SSE frame has no choices"
+                                )
+                            choice = choices[0]
+                            if not isinstance(choice, dict):
+                                raise ProviderParseError(
+                                    "llama-server SSE choice is malformed"
+                                )
+                            delta = choice.get("delta")
+                            if not isinstance(delta, dict):
+                                raise ProviderParseError(
+                                    "llama-server SSE delta is malformed"
+                                )
+                            content = delta.get("content")
+                            if content is not None and not isinstance(content, str):
+                                raise ProviderParseError(
+                                    "llama-server SSE content is not text"
+                                )
+                            if content:
+                                parts.append(content)
+                                yield _sse({"type": "delta", "text": content})
+                            if choice.get("finish_reason") is not None:
+                                finish_reason = choice["finish_reason"]
+                        deadline.check()
+                        if not saw_done:
+                            raise ProviderParseError(
+                                "llama-server coding stream ended unexpectedly"
+                            )
+                        if not "".join(parts).strip():
+                            raise ProviderParseError(
+                                "llama-server returned empty coding output"
+                            )
+                        normalized_reason = _stop_reason(finish_reason)
+        except httpx.HTTPError as exc:
+            if deadline.expired:
+                raise ProviderNotReadyError(
+                    "coding llama-server request timed out"
+                ) from exc
+            raise
         # Close the upstream response/client before exposing terminal success.
         yield _sse(
             {

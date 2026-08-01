@@ -24,7 +24,11 @@ from app.config import (
 )
 from app.main import app, create_provider, get_coding_provider, get_provider
 from app.providers.base import ProviderInputError, ProviderNotReadyError, ProviderParseError
-from app.providers.llama_server_coding import LlamaServerCodingProvider
+from app.providers.llama_server_coding import (
+    CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES,
+    LlamaServerCodingProvider,
+    _client,
+)
 
 
 class _FakeServer(ThreadingHTTPServer):
@@ -35,12 +39,20 @@ class _FakeServer(ThreadingHTTPServer):
         self.requests: list[dict[str, Any]] = []
         self.requests_lock = threading.Lock()
         self.health_status = 200
+        self.health_body = json.dumps({"status": "ok"}).encode()
+        self.health_delay = 0.0
         self.cancel_release = threading.Event()
         self.upstream_closed = threading.Event()
 
 
 class _FakeHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.fake.upstream_closed.set()
 
     @property
     def fake(self) -> _FakeServer:
@@ -50,23 +62,24 @@ class _FakeHandler(BaseHTTPRequestHandler):
         return None
 
     def _send(self, status: int, body: bytes, content_type: str = "application/json") -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            try:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
                 self.wfile.write(body)
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                self.fake.upstream_closed.set()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.fake.upstream_closed.set()
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path != "/health":
             self._send(404, b"")
             return
-        body = json.dumps({"status": "ok"}).encode()
-        self._send(self.fake.health_status, body)
+        if self.fake.health_delay:
+            time.sleep(self.fake.health_delay)
+        self._send(self.fake.health_status, self.fake.health_body)
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/v1/chat/completions":
@@ -98,6 +111,9 @@ class _FakeHandler(BaseHTTPRequestHandler):
             time.sleep(0.2)
             self._send(200, _completion("late"))
             return
+        if "trickle-body" in latest:
+            self._trickle(_completion("late trickle"))
+            return
         if body["stream"]:
             self._stream(latest)
             return
@@ -117,6 +133,22 @@ class _FakeHandler(BaseHTTPRequestHandler):
             self._send(200, _completion("x" * 4096))
         elif "missing-usage" in latest:
             self._send(200, _completion("no usage", include_usage=False))
+        elif "null-usage" in latest:
+            self._send(200, _completion("null usage", usage=None))
+        elif "missing-finish" in latest:
+            self._send(200, _completion("missing finish", include_finish=False))
+        elif "null-finish" in latest:
+            self._send(200, _completion("null finish", finish=None))
+        elif "unsupported-finish" in latest:
+            self._send(200, _completion("unsupported finish", finish="content_filter"))
+        elif "negative-usage" in latest:
+            self._send(200, _completion("bad usage", usage=(-1, 3)))
+        elif "string-usage" in latest:
+            self._send(200, _completion("bad usage", usage=("7", 3)))
+        elif "boolean-usage" in latest:
+            self._send(200, _completion("bad usage", usage=(True, 3)))
+        elif "zero-usage" in latest:
+            self._send(200, _completion("zero usage", usage=(0, 0)))
         else:
             finish = "length" if "finish-length" in latest else "stop"
             self._send(200, _completion(f"reply:{latest}", finish=finish))
@@ -156,6 +188,36 @@ class _FakeHandler(BaseHTTPRequestHandler):
                     self.fake.upstream_closed.set()
                     return
             return
+        if "stream-deadline" in latest:
+            for index in range(20):
+                try:
+                    self.wfile.write(_frame(f"tick-{index}"))
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.fake.upstream_closed.set()
+                    return
+                time.sleep(0.04)
+            return
+        if "stream-missing-finish" in latest:
+            self.wfile.write(_frame("missing") + b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
+        if "stream-null-usage" in latest:
+            self.wfile.write(
+                _frame("null", finish="stop")
+                + b'data: {"choices":[],"usage":null}\n\n'
+                + b"data: [DONE]\n\n"
+            )
+            self.wfile.flush()
+            return
+        if "stream-negative-usage" in latest:
+            self.wfile.write(
+                _frame("bad", finish="stop")
+                + b'data: {"choices":[],"usage":{"prompt_tokens":-1,"completion_tokens":3}}\n\n'
+                + b"data: [DONE]\n\n"
+            )
+            self.wfile.flush()
+            return
 
         finish = "length" if "stream-length" in latest else "stop"
         first = _frame(f"one:{latest}")
@@ -172,18 +234,40 @@ class _FakeHandler(BaseHTTPRequestHandler):
         )
         self.wfile.flush()
 
+    def _trickle(self, body: bytes) -> None:
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        for offset in range(0, len(body), 8):
+            try:
+                self.wfile.write(body[offset : offset + 8])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.fake.upstream_closed.set()
+                return
+            time.sleep(0.04)
+
 
 def _completion(
     content: str,
     *,
-    finish: str = "stop",
+    finish: str | None = "stop",
     include_usage: bool = True,
+    include_finish: bool = True,
+    usage: tuple[Any, Any] | None = (7, 3),
 ) -> bytes:
-    value: dict[str, Any] = {
-        "choices": [{"message": {"content": content}, "finish_reason": finish}]
-    }
+    choice: dict[str, Any] = {"message": {"content": content}}
+    if include_finish:
+        choice["finish_reason"] = finish
+    value: dict[str, Any] = {"choices": [choice]}
     if include_usage:
-        value["usage"] = {"prompt_tokens": 7, "completion_tokens": 3}
+        value["usage"] = (
+            None
+            if usage is None
+            else {"prompt_tokens": usage[0], "completion_tokens": usage[1]}
+        )
     return json.dumps(value).encode()
 
 
@@ -306,6 +390,7 @@ def test_unknown_backend_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         "ftp://localhost:8132",
         "http://localhost:not-a-port",
         "http://localhost",
+        "http://localhost:0",
     ],
 )
 def test_loopback_url_rejections(url: str) -> None:
@@ -316,6 +401,22 @@ def test_loopback_url_rejections(url: str) -> None:
 def test_loopback_url_acceptance_and_reserved_default() -> None:
     assert validate_coding_llama_base_url("http://127.0.0.1:8132/") == DEFAULT_CODING_LLAMA_BASE_URL
     assert validate_coding_llama_base_url("http://localhost:8132") == "http://localhost:8132"
+
+
+def test_http_client_disables_tls_verification_and_environment_routing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class _CapturedClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr("app.providers.llama_server_coding.httpx.Client", _CapturedClient)
+    _client(_settings(DEFAULT_CODING_LLAMA_BASE_URL))
+    assert captured["verify"] is False
+    assert captured["trust_env"] is False
+    assert captured["follow_redirects"] is False
 
 
 @pytest.mark.parametrize(
@@ -369,6 +470,29 @@ def test_non_stream_length_and_missing_usage(fake_server) -> None:
     assert provider.coding_chat(_request("finish-length")).stop_reason == "max_tokens"
     missing = provider.coding_chat(_request("missing-usage"))
     assert missing.usage.input_tokens == missing.usage.output_tokens == 0
+    null = provider.coding_chat(_request("null-usage"))
+    assert null.usage.input_tokens == null.usage.output_tokens == 0
+    zero = provider.coding_chat(_request("zero-usage"))
+    assert zero.usage.input_tokens == zero.usage.output_tokens == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "missing-finish",
+        "null-finish",
+        "unsupported-finish",
+        "negative-usage",
+        "string-usage",
+        "boolean-usage",
+    ],
+)
+def test_non_stream_rejects_invalid_completion_metadata(
+    fake_server, message: str
+) -> None:
+    _, base_url = fake_server
+    with pytest.raises(ProviderParseError):
+        LlamaServerCodingProvider(_settings(base_url)).coding_chat(_request(message))
 
 
 @pytest.mark.parametrize(
@@ -429,6 +553,33 @@ def test_read_timeout(fake_server) -> None:
         provider.coding_chat(_request("slow-read"))
 
 
+def _live_deadline_threads() -> list[threading.Thread]:
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "coding-llama-deadline" and thread.is_alive()
+    ]
+
+
+def test_wall_clock_deadline_interrupts_trickled_body_and_recovers(fake_server) -> None:
+    server, base_url = fake_server
+    provider = LlamaServerCodingProvider(
+        _settings(
+            base_url,
+            coding_llama_timeout_seconds=0.12,
+            coding_llama_connect_timeout_seconds=0.05,
+        )
+    )
+    started = time.monotonic()
+    with pytest.raises(ProviderNotReadyError, match="timed out"):
+        provider.coding_chat(_request("trickle-body"))
+    assert time.monotonic() - started < 1.0
+    assert server.upstream_closed.wait(timeout=2)
+    assert _live_deadline_threads() == []
+    recovered = provider.coding_chat(_request("recovered"))
+    assert recovered.content[0].text == "reply:recovered"
+
+
 def test_stream_fragmentation_multi_frame_usage_and_done(fake_server) -> None:
     server, base_url = fake_server
     events = _events(
@@ -447,6 +598,57 @@ def test_stream_length_finish_reason(fake_server) -> None:
     events = _events(list(LlamaServerCodingProvider(_settings(base_url)).coding_chat_stream(_request("stream-length"))))
     assert events[-1]["type"] == "done"
     assert events[-1]["stop_reason"] == "max_tokens"
+
+
+def test_stream_null_usage_is_absent_metadata(fake_server) -> None:
+    _, base_url = fake_server
+    events = _events(
+        list(
+            LlamaServerCodingProvider(_settings(base_url)).coding_chat_stream(
+                _request("stream-null-usage")
+            )
+        )
+    )
+    assert events[-1]["type"] == "done"
+    assert events[-1]["usage"] == {"input_tokens": 0, "output_tokens": 0}
+
+
+@pytest.mark.parametrize("message", ["stream-missing-finish", "stream-negative-usage"])
+def test_stream_rejects_invalid_completion_metadata(fake_server, message: str) -> None:
+    _, base_url = fake_server
+    events = _events(
+        list(
+            LlamaServerCodingProvider(_settings(base_url)).coding_chat_stream(
+                _request(message)
+            )
+        )
+    )
+    assert events[-1]["type"] == "error"
+    assert not any(event["type"] == "done" for event in events)
+
+
+def test_stream_wall_clock_deadline_closes_upstream_and_recovers(fake_server) -> None:
+    server, base_url = fake_server
+    provider = LlamaServerCodingProvider(
+        _settings(
+            base_url,
+            coding_llama_timeout_seconds=0.12,
+            coding_llama_connect_timeout_seconds=0.05,
+        )
+    )
+    started = time.monotonic()
+    events = _events(list(provider.coding_chat_stream(_request("stream-deadline"))))
+    assert time.monotonic() - started < 1.0
+    assert events[-1] == {
+        "type": "error",
+        "error_type": "api_error",
+        "message": "coding llama-server request timed out",
+    }
+    assert not any(event["type"] == "done" for event in events)
+    assert server.upstream_closed.wait(timeout=2)
+    assert _live_deadline_threads() == []
+    recovered = provider.coding_chat(_request("recovered"))
+    assert recovered.content[0].text == "reply:recovered"
 
 
 @pytest.mark.parametrize(
@@ -518,6 +720,58 @@ def test_health_ready_unhealthy_and_inherit_no_probe(fake_server) -> None:
     inherited = create_provider(get_settings())
     selected = create_coding_provider(get_settings(), inherited)
     assert selected is inherited
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not-json",
+        b"[]",
+        b'{}',
+        b'{"status":null}',
+        b'{"status":true}',
+        b'{"status":"ready"}',
+    ],
+)
+def test_health_requires_small_json_object_with_exact_ok_status(
+    fake_server, body: bytes
+) -> None:
+    server, base_url = fake_server
+    server.health_body = body
+    health = LlamaServerCodingProvider(_settings(base_url)).health()
+    assert health.ready is False
+    assert health.state == "unhealthy"
+
+
+def test_health_rejects_oversized_body(fake_server) -> None:
+    server, base_url = fake_server
+    server.health_body = b'{' + b'"padding":"' + (
+        b"x" * CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES
+    ) + b'"}'
+    health = LlamaServerCodingProvider(_settings(base_url)).health()
+    assert health.ready is False
+    assert health.state == "unhealthy"
+    assert "size limit" in (health.message or "")
+
+
+def test_health_wall_clock_deadline_and_recovery(fake_server) -> None:
+    server, base_url = fake_server
+    server.health_delay = 0.2
+    provider = LlamaServerCodingProvider(
+        _settings(
+            base_url,
+            coding_llama_timeout_seconds=0.05,
+            coding_llama_connect_timeout_seconds=0.02,
+        )
+    )
+    started = time.monotonic()
+    health = provider.health()
+    assert time.monotonic() - started < 1.0
+    assert health.ready is False
+    assert health.state == "offline"
+    assert _live_deadline_threads() == []
+    server.health_delay = 0.0
+    assert provider.health().state == "ready"
 
 
 def test_health_route_keeps_companion_ready_when_coding_is_offline() -> None:

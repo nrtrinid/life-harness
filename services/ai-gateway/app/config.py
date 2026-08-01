@@ -103,6 +103,10 @@ def validate_coding_llama_base_url(raw: str) -> str:
         )
     if port is None:
         raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must include an explicit port")
+    if not 1 <= port <= 65535:
+        raise ValueError(
+            "SCOUT_CODING_LLAMA_BASE_URL port must be between 1 and 65535"
+        )
     if parsed.path not in ("", "/"):
         raise ValueError("SCOUT_CODING_LLAMA_BASE_URL must not contain a path")
     if parsed.query:
