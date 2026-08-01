@@ -319,6 +319,84 @@ npx @anthropic-ai/claude-code -p --bare --model acgw-mock-coding --allowedTools 
 
 Note: `--model acgw-mock-coding` with `--tools ""` returns HTTP 400 from this gateway (`No tools were supplied`) because the coding scenario requires tools — use `--allowedTools Read` or the text model for smokes.
 
+## A770 text-only Claude Code gate (next hardware task)
+
+**Scope:** text-only path on Intel Arc A770 using existing OpenVINO `Qwen3-8B-int4-ov` via the coding lane. Do **not** advertise tools on this first hardware smoke (Claude Code forces `stream: true` when tools are present; streamed real tools remain a later C3 slice).
+
+**Success criteria:** Claude Code receives a coherent local answer with no cloud Anthropic traffic; both `/health` endpoints report ready OpenVINO / `local_coding`; stream (if used) ends with a normal completion rather than a cancelled terminal state.
+
+### Terminal A — ai-gateway (OpenVINO)
+
+```powershell
+cd services/ai-gateway
+.\.venv\Scripts\Activate.ps1   # install with: pip install -e ".[dev,openvino]"
+$env:SCOUT_PROVIDER="openvino"
+$env:SCOUT_MODEL_PATH="models/qwen3-8b-int4-ov"
+$env:SCOUT_DEVICE="GPU"
+$env:SCOUT_TIMEOUT_SECONDS="180"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8111 --log-level info
+```
+
+Health check:
+
+```powershell
+curl -s http://127.0.0.1:8111/health
+# expect provider openvino / ready (companion_fast / coding_fast slots not degraded)
+```
+
+### Terminal B — ACGW (`local_coding`)
+
+```powershell
+cd services/anthropic-compat-gateway
+.\.venv\Scripts\Activate.ps1
+$env:ACGW_PROVIDER="local_coding"
+$env:ACGW_ENABLE_LOCAL_CODING="1"
+$env:ACGW_LOCAL_CODING_BASE_URL="http://127.0.0.1:8111"
+$env:ACGW_AUTH_TOKEN="acgw-local-dev"
+$env:ACGW_ENABLE_REAL="0"
+uvicorn app.main:app --host 127.0.0.1 --port 8131
+```
+
+Health check:
+
+```powershell
+curl -s http://127.0.0.1:8131/health
+# expect provider=local_coding, ready=true, port=8131
+```
+
+Optional non-stream curl (no Claude Code):
+
+```powershell
+curl -s http://127.0.0.1:8131/v1/messages `
+  -H "Authorization: Bearer acgw-local-dev" `
+  -H "content-type: application/json" `
+  -d '{"model":"local-qwen-coding","max_tokens":128,"messages":[{"role":"user","content":"Reply with exactly: READY"}]}'
+```
+
+### Terminal C — Claude Code (text-only)
+
+Use an isolated temp directory. Cap output tokens to the coding lane maximum (`CODING_MAX_NEW_TOKENS_CAP` = **2048**). Keep tools empty.
+
+```powershell
+$env:ANTHROPIC_BASE_URL="http://127.0.0.1:8131"
+$env:ANTHROPIC_API_KEY="acgw-local-dev"
+$env:ANTHROPIC_AUTH_TOKEN="acgw-local-dev"
+$env:ANTHROPIC_MODEL="local-qwen-coding"
+$env:CLAUDE_CODE_MAX_OUTPUT_TOKENS="2048"
+
+npx @anthropic-ai/claude-code -p --bare --model local-qwen-coding --tools "" `
+  --permission-mode dontAsk --no-session-persistence `
+  "Reply with exactly one word: READY"
+```
+
+### Stop services
+
+```powershell
+# Ctrl+C in Terminal B (ACGW) and Terminal A (ai-gateway)
+```
+
+Hardware smoke helper (optional, when both services are up with OpenVINO): `python scripts/smoke_local_coding_stream_hardware.py` — not a substitute for the Claude Code text check above.
+
 ## Security assumptions
 
 - Localhost bind (`127.0.0.1`) intended for local/dev use

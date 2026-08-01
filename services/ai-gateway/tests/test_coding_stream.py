@@ -61,6 +61,42 @@ class _FakeStreamingPipeline:
             raise self.error
 
 
+def _install_fake_ov_genai(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub GenAI symbols so backend stream unit tests run without openvino_genai.
+
+    Production streaming still requires a real OpenVINO GenAI install. These helpers
+    only exercise queue ownership / natural-completion finalization with a fake
+    pipeline (mock-first CI / laptop without GPU runtimes).
+    """
+    import app.backends.openvino_backend as openvino_backend
+
+    class _FakeGenerationConfig:
+        def __init__(self) -> None:
+            self.max_new_tokens = 0
+            self.temperature = 0.2
+            self.apply_chat_template = True
+            self.top_p = 1.0
+
+    class _FakeChatHistory:
+        def __init__(self) -> None:
+            self.messages: list[dict] = []
+
+        def set_extra_context(self, _ctx: dict) -> None:
+            return None
+
+        def append(self, message: dict) -> None:
+            self.messages.append(message)
+
+    fake_ov = SimpleNamespace(
+        StreamingStatus=SimpleNamespace(RUNNING="RUNNING", STOP="STOP", CANCEL="CANCEL"),
+        GenerationConfig=_FakeGenerationConfig,
+        ChatHistory=_FakeChatHistory,
+        # Omit TextStreamer so generate_chat_iter passes the raw callback streamer.
+    )
+    monkeypatch.setattr(openvino_backend, "ov_genai", fake_ov)
+    monkeypatch.setattr(openvino_backend, "_OPENVINO_IMPORTABLE", True)
+
+
 def _backend_stream_events(
     monkeypatch: pytest.MonkeyPatch,
     pipeline: _FakeStreamingPipeline,
@@ -71,6 +107,7 @@ def _backend_stream_events(
     """Run the real backend queue/finalizer path with a deterministic pipeline."""
     import app.coding_stream as coding_stream
 
+    _install_fake_ov_genai(monkeypatch)
     backend = backend or OpenVinoBackend(get_settings())
     backend._pipeline = pipeline  # type: ignore[assignment]
     backend._streaming_capable = True
