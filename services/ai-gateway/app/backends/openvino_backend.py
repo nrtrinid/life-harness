@@ -120,7 +120,10 @@ class OpenVinoBackend:
         self._settings = settings
         self._pipeline: Any | None = None
         self._load_error: str | None = None
-        self._ownership = PipelineOwnership()
+        self._ownership = PipelineOwnership(
+            max_waiters=settings.pipeline_max_waiters,
+            admission_wait_seconds=settings.pipeline_admission_wait_seconds,
+        )
         self._streaming_capable: bool | None = None
         self._streaming_capability_message = "streaming capability not checked"
 
@@ -430,7 +433,10 @@ class OpenVinoBackend:
                 worker_finished.set()
                 _offer_sentinel()
 
-        future = self._ownership.run_streaming_worker(worker=_worker)
+        future = self._ownership.run_streaming_worker(
+            worker=_worker,
+            cancel_event=cancel_event,
+        )
 
         completed_normally = False
         try:
