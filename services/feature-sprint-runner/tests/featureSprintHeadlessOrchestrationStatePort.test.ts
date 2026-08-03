@@ -16,17 +16,17 @@ import { createFeatureSprintWorkerOrchestration } from "../../../src/state/lifeH
 import { createFeatureSprintUiOrchestrationStatePort } from "../../../src/state/lifeHarness/featureSprintUiOrchestrationStatePort";
 import { createFeatureSprintHeadlessOrchestrationStatePort } from "../../feature-sprint-operator/featureSprintHeadlessOrchestrationStatePort";
 
-function okResponse(
-  profile: FeatureSprintRunnerResponse["profile"],
-  outputText: string
-): FeatureSprintRunnerResponse {
+function okResponse(request: FeatureSprintRunnerRequest, outputText: string): FeatureSprintRunnerResponse {
   return {
     ok: true,
-    profile,
+    profile: request.profile,
     outputText,
     startedAt: "2026-07-29T12:00:00.000Z",
     completedAt: "2026-07-29T12:01:00.000Z",
-    runId: "runner-run-headless"
+    runId: "runner-run-headless",
+    workspaceBinding: request.workspaceBinding,
+    worktreePath: request.workspaceBinding?.worktreePath,
+    branchName: request.workspaceBinding?.branchName
   };
 }
 
@@ -55,7 +55,16 @@ describe("headless orchestration state port integration", () => {
 
     const port = createFeatureSprintHeadlessOrchestrationStatePort(session);
     const runner = {
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/headless-orch",
+          branchName: "life-harness/headless-orch"
+        }
+      })),
       run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+        await Promise.resolve();
         expect(request.attemptId).toBeTruthy();
         expect(request.attemptBinding?.planId).toBe(seed.planId);
         const beforeTransport = createFeatureSprintHeadlessSession({ stateFilePath: stateFile });
@@ -72,7 +81,7 @@ describe("headless orchestration state port integration", () => {
             (run) => run.id === attemptBeforeTransport?.historyRunId
           )?.status
         ).toBe("running");
-        return okResponse(request.profile, "headless implementation output");
+        return okResponse(request, "headless implementation output");
       }),
       getAttemptStatus: vi.fn()
     };
@@ -236,7 +245,11 @@ describe("headless orchestration state port integration", () => {
     });
     const next = getNextFeatureSprintLegalAction(seed.state, seed.planId);
     if (!("action" in next)) return;
-    const runner = { run: vi.fn(), getAttemptStatus: vi.fn() };
+    const runner = {
+      reserveWorkspace: vi.fn(),
+      run: vi.fn(),
+      getAttemptStatus: vi.fn()
+    };
 
     let uiState = structuredClone(seed.state);
     const uiPort = createFeatureSprintUiOrchestrationStatePort({

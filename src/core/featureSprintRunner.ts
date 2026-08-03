@@ -841,8 +841,8 @@ export function validateFeatureSprintRunnerRequest(
     if (worktree?.enabled !== true) {
       return { ok: false, error: `${record.profile} requires worktree.enabled === true.` };
     }
-    if (record.attemptId !== undefined && !workspaceBinding) {
-      return { ok: false, error: `${record.profile} durable attempts require workspaceBinding.` };
+    if (!workspaceBinding) {
+      return { ok: false, error: `${record.profile} requires workspaceBinding reserved before runner launch.` };
     }
     if (workspaceBinding && normalizeWorkspacePath(repoPath) !== workspaceBinding.repoPath) {
       return { ok: false, error: "workspaceBinding.repoPath must match repoPath." };

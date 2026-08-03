@@ -159,8 +159,19 @@ describe("headless bounded review-correction loop", () => {
     const responseByAttempt = new Map<string, FeatureSprintRunnerResponse>();
     let sequence = 0;
     const runner = {
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/headless-bounded-loop",
+          branchName: "life-harness/headless-bounded-loop"
+        }
+      })),
       run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
         const purpose = request.attemptBinding?.purpose ?? "implementation";
+        if ((purpose === "implementation" || purpose === "correction") && !request.workspaceBinding) {
+          throw new Error("Implementation launched before workspace reservation.");
+        }
         purposes.push(purpose);
         requests.set(request.attemptId!, request);
         const response =
@@ -169,7 +180,15 @@ describe("headless bounded review-correction loop", () => {
             : isReviewProfile(request.profile)
               ? reviewEnvelope(request, reviewQueue.shift()!)
               : successfulEnvelope(request, "Implemented the initial task.");
-        responseByAttempt.set(request.attemptId!, response);
+        const boundResponse = request.workspaceBinding
+          ? {
+              ...response,
+              workspaceBinding: request.workspaceBinding,
+              worktreePath: request.workspaceBinding.worktreePath,
+              branchName: request.workspaceBinding.branchName
+            }
+          : response;
+        responseByAttempt.set(request.attemptId!, boundResponse);
         if (ambiguous[0] === purpose) {
           ambiguous.shift();
           return {
@@ -177,18 +196,33 @@ describe("headless bounded review-correction loop", () => {
             profile: request.profile,
             error: "Feature Sprint runner is unreachable after accepting the attempt.",
             startedAt: "2026-07-30T18:00:00.000Z",
-            completedAt: "2026-07-30T18:01:00.000Z"
+            completedAt: "2026-07-30T18:01:00.000Z",
+            workspaceBinding: request.workspaceBinding,
+            worktreePath: request.workspaceBinding?.worktreePath,
+            branchName: request.workspaceBinding?.branchName
           };
         }
-        return response;
+        return boundResponse;
       }),
-      getAttemptStatus: vi.fn(async (attemptId: string) => ({
-        ok: true as const,
-        attemptId,
-        status: "completed" as const,
-        runId: `runner-${attemptId}`,
-        result: responseByAttempt.get(attemptId)!
-      }))
+      getAttemptStatus: vi.fn(async (attemptId: string) => {
+        const binding = requests.get(attemptId)?.workspaceBinding;
+        const result = responseByAttempt.get(attemptId)!;
+        return {
+          ok: true as const,
+          attemptId,
+          status: "completed" as const,
+          runId: `runner-${attemptId}`,
+          workspaceBinding: binding,
+          result: binding
+            ? {
+                ...result,
+                workspaceBinding: binding,
+                worktreePath: binding.worktreePath,
+                branchName: binding.branchName
+              }
+            : result
+        };
+      })
     };
 
     async function fresh() {

@@ -117,33 +117,21 @@ async function resolveImplementationWorkspace(request: FeatureSprintRunnerReques
   | { ok: true; repoTopLevel: string; worktreePath: string; branchName: string }
   | { ok: false; error: string }
 > {
-  if (request.workspaceBinding) {
-    const validated = await validateFeatureWorktreeBinding(request.workspaceBinding);
-    if (!validated.ok) {
-      return validated;
-    }
+  if (!request.workspaceBinding) {
     return {
-      ok: true,
-      repoTopLevel: validated.repoTopLevel,
-      worktreePath: request.workspaceBinding.worktreePath,
-      branchName: request.workspaceBinding.branchName
+      ok: false,
+      error: "Implementation requests require a durable workspaceBinding reserved before runner launch."
     };
   }
-
-  const reserved = await reserveFeatureSprintWorkspace({
-    repoPath: request.repoPath!,
-    worktree: request.worktree,
-    cardId: request.cardId,
-    planId: request.planId
-  });
-  if (!reserved.ok) {
-    return reserved;
+  const validated = await validateFeatureWorktreeBinding(request.workspaceBinding);
+  if (!validated.ok) {
+    return validated;
   }
   return {
     ok: true,
-    repoTopLevel: reserved.workspaceBinding.repoPath,
-    worktreePath: reserved.workspaceBinding.worktreePath,
-    branchName: reserved.workspaceBinding.branchName
+    repoTopLevel: validated.repoTopLevel,
+    worktreePath: request.workspaceBinding.worktreePath,
+    branchName: request.workspaceBinding.branchName
   };
 }
 

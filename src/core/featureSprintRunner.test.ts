@@ -25,6 +25,14 @@ import {
   runFeatureSprintPacket
 } from "./featureSprintRunnerClient";
 
+function workspaceBinding(repoPath: string) {
+  return {
+    repoPath,
+    worktreePath: "C:/feature-sprint-worktrees/bound-worktree",
+    branchName: "life-harness/bound-worktree"
+  };
+}
+
 describe("featureSprintRunner validation", () => {
   it("rejects empty prompt", () => {
     const result = validateFeatureSprintRunnerRequest({
@@ -45,11 +53,12 @@ describe("featureSprintRunner validation", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("accepts cursor_implementation with repoPath and worktree enabled", () => {
+  it("accepts cursor_implementation with a durable workspace binding", () => {
     const result = validateFeatureSprintRunnerRequest({
       profile: "cursor_implementation",
       promptMarkdown: "implement slice",
       repoPath: "C:/repo/life-harness",
+      workspaceBinding: workspaceBinding("C:/repo/life-harness"),
       worktree: { enabled: true }
     });
     expect(result.ok).toBe(true);
@@ -58,11 +67,12 @@ describe("featureSprintRunner validation", () => {
     }
   });
 
-  it("accepts codex_implementation with repoPath and worktree enabled", () => {
+  it("accepts codex_implementation with a durable workspace binding", () => {
     const result = validateFeatureSprintRunnerRequest({
       profile: "codex_implementation",
       promptMarkdown: "implement slice",
       repoPath: "C:/repo/life-harness",
+      workspaceBinding: workspaceBinding("C:/repo/life-harness"),
       worktree: { enabled: true }
     });
     expect(result.ok).toBe(true);
@@ -94,6 +104,20 @@ describe("featureSprintRunner validation", () => {
     expect(result).toEqual({
       ok: false,
       error: "codex_implementation requires worktree.enabled === true."
+    });
+  });
+
+  it("rejects an implementation request without a durable workspace binding", () => {
+    expect(
+      validateFeatureSprintRunnerRequest({
+        profile: "codex_implementation",
+        promptMarkdown: "implement slice",
+        repoPath: "C:/repo/life-harness",
+        worktree: { enabled: true }
+      })
+    ).toEqual({
+      ok: false,
+      error: "codex_implementation requires workspaceBinding reserved before runner launch."
     });
   });
 
@@ -159,6 +183,7 @@ describe("featureSprintRunner validation", () => {
       profile: "codex_implementation",
       promptMarkdown: "implement slice",
       repoPath: "C:/repo/life-harness",
+      workspaceBinding: workspaceBinding("C:/repo/life-harness"),
       worktree: { enabled: true },
       verificationCommands: ["npm run typecheck", "npm test -- featureSprintRunner"],
       runVerification: true
@@ -463,6 +488,7 @@ describe("featureSprintRunnerClient", () => {
       profile: "codex_implementation",
       promptMarkdown: "implement",
       repoPath: "C:/repo",
+      workspaceBinding: workspaceBinding("C:/repo"),
       worktree: { enabled: true }
     });
 
@@ -507,6 +533,7 @@ describe("featureSprintRunnerClient", () => {
       profile: "codex_implementation",
       promptMarkdown: "implement",
       repoPath: "C:/repo",
+      workspaceBinding: workspaceBinding("C:/repo"),
       worktree: { enabled: true },
       runVerification: true,
       verificationCommands: ["npm test"]

@@ -47,7 +47,10 @@ function implementationEnvelope(
         completedAt: "2026-07-30T18:00:21.000Z"
       }
     ],
-    executionContext: request.executionContext
+    executionContext: request.executionContext,
+    workspaceBinding: request.workspaceBinding,
+    worktreePath: request.workspaceBinding?.worktreePath,
+    branchName: request.workspaceBinding?.branchName
   };
 }
 
@@ -125,7 +128,10 @@ ${JSON.stringify(
     terminationReason: "completed",
     failureClass: "none",
     resultUsability: "usable",
-    executionContext: request.executionContext
+    executionContext: request.executionContext,
+    workspaceBinding: request.workspaceBinding,
+    worktreePath: request.workspaceBinding?.worktreePath,
+    branchName: request.workspaceBinding?.branchName
   };
 }
 
@@ -160,7 +166,16 @@ describe("headless durable correction and targeted rereview", () => {
     let correctionRequest: FeatureSprintRunnerRequest | undefined;
     let rereviewRequest: FeatureSprintRunnerRequest | undefined;
     const runner = {
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/headless-correction-rereview",
+          branchName: "life-harness/headless-correction-rereview"
+        }
+      })),
       run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+        await Promise.resolve();
         purposes.push(request.attemptBinding?.purpose ?? "legacy");
         const durable = createFeatureSprintHeadlessSession({ stateFilePath: stateFile });
         await durable.load();
@@ -175,7 +190,10 @@ describe("headless durable correction and targeted rereview", () => {
               profile: request.profile,
               error: "Feature Sprint runner is unreachable.",
               startedAt: "2026-07-30T18:00:00.000Z",
-              completedAt: "2026-07-30T18:01:00.000Z"
+              completedAt: "2026-07-30T18:01:00.000Z",
+              workspaceBinding: request.workspaceBinding,
+              worktreePath: request.workspaceBinding?.worktreePath,
+              branchName: request.workspaceBinding?.branchName
             };
           }
           return correctionEnvelope(request);
@@ -189,7 +207,10 @@ describe("headless durable correction and targeted rereview", () => {
                 profile: request.profile,
                 error: "Feature Sprint runner is unreachable.",
                 startedAt: "2026-07-30T18:02:00.000Z",
-                completedAt: "2026-07-30T18:03:00.000Z"
+                completedAt: "2026-07-30T18:03:00.000Z",
+                workspaceBinding: request.workspaceBinding,
+                worktreePath: request.workspaceBinding?.worktreePath,
+                branchName: request.workspaceBinding?.branchName
               };
             }
           }
@@ -202,16 +223,21 @@ describe("headless durable correction and targeted rereview", () => {
         }
         return implementationEnvelope(request, "Implemented the initial headless task.");
       }),
-      getAttemptStatus: vi.fn(async (attemptId: string) => ({
-        ok: true,
-        attemptId,
-        status: "completed" as const,
-        runId: `runner-${attemptId}`,
-        result:
-          attemptId === "attempt-headless-rereview"
-            ? reviewEnvelope(rereviewRequest!, finalVerdict)
-            : correctionEnvelope(correctionRequest!)
-      }))
+      getAttemptStatus: vi.fn(async (attemptId: string) => {
+        const request =
+          attemptId === "attempt-headless-rereview" ? rereviewRequest! : correctionRequest!;
+        return {
+          ok: true,
+          attemptId,
+          status: "completed" as const,
+          runId: `runner-${attemptId}`,
+          workspaceBinding: request.workspaceBinding,
+          result:
+            attemptId === "attempt-headless-rereview"
+              ? reviewEnvelope(request, finalVerdict)
+              : correctionEnvelope(request)
+        };
+      })
     };
     let orchestration = createFeatureSprintWorkerOrchestration({
       state: port,
