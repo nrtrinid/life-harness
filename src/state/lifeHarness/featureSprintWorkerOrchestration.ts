@@ -1,5 +1,6 @@
 import {
   attachFeatureSprintExecutionAttemptResponse,
+  attachFeatureSprintExecutionAttemptWorkspaceBinding,
   buildAttemptBindingFromAttempt,
   claimFeatureSprintExecutionAttempt,
   getFeatureSprintExecutionAttempt,
@@ -56,11 +57,14 @@ import {
 import {
   buildRunnerProfile,
   composeImplementationRunnerOutputSummary,
+  featureSprintWorkspaceBindingsEqual,
+  isImplementationProfile,
   isReviewProfile,
   type FeatureSprintAttemptStatusResponse,
   type FeatureSprintRunnerAgent,
   type FeatureSprintRunnerRequest,
-  type FeatureSprintRunnerResponse
+  type FeatureSprintRunnerResponse,
+  type FeatureSprintWorkspaceReservationRequest
 } from "../../core/featureSprintRunner";
 import { getProjectForCard } from "../../core/projectRegistry";
 import type { HarnessFeatureSprintNextLegalAction } from "../../core/featureSprintTaskContract";
@@ -82,6 +86,9 @@ export { createDurableLaunchMutex, beginDurableLaunchGuard };
 export type { DurableLaunchMutex };
 
 export type FeatureSprintWorkerRunnerPort = {
+  reserveWorkspace(
+    request: FeatureSprintWorkspaceReservationRequest
+  ): Promise<import("../../core/featureSprintRunner").FeatureSprintWorkspaceReservationResponse>;
   run(request: FeatureSprintRunnerRequest): Promise<FeatureSprintRunnerResponse>;
   getAttemptStatus(attemptId: string): Promise<FeatureSprintAttemptStatusResponse>;
 };
@@ -95,6 +102,8 @@ export type FeatureSprintWorkerOrchestrationFailureCode =
   | "claim_persist_failed"
   | "kernel_apply_failed"
   | "launching_persist_failed"
+  | "workspace_reservation_failed"
+  | "workspace_binding_failed"
   | "packet_build_failed"
   | "handoff_missing"
   | "handoff_incompatible"
@@ -345,6 +354,7 @@ export function createFeatureSprintWorkerOrchestration(
 
     const isReview = input.expectedAction === "launch_review";
     const isCorrection = input.expectedAction === "launch_correction";
+    const requiresWorkspace = !isReview;
     let attemptId: string | undefined;
     let historyRunId: string | undefined;
     let lastState: LifeHarnessData | undefined;
@@ -821,6 +831,82 @@ export function createFeatureSprintWorkerOrchestration(
           );
         }
       }
+
+      // Reserve a linked worktree before any runner-history row or provider launch.
+      // The returned workspace becomes immutable attempt ownership in a separate durable mutation.
+      let workspaceAttempt = attempt;
+      if (requiresWorkspace && !workspaceAttempt.workspaceBinding) {
+        if (!project?.repoPath?.trim()) {
+          return fail("workspace_reservation_failed", "Add project repo path before reserving implementation workspace.", {
+            ...attemptSnapshot(lastState, attemptId),
+            recoveryRecommended: true
+          });
+        }
+        const reserved = await options.runner.reserveWorkspace({
+          repoPath: project.repoPath,
+          worktree: { enabled: true },
+          cardId: plan.cardId,
+          planId: plan.id
+        });
+        if (!reserved.ok) {
+          const failed = await options.state.mutate((current) => {
+            const attached = attachFeatureSprintExecutionAttemptResponse(current, attemptId!, {
+              ok: false,
+              profile: workspaceAttempt.profile,
+              error: reserved.error,
+              startedAt: nowIso(),
+              completedAt: nowIso(),
+              terminationReason: "worktree_invalid",
+              failureClass: "runner",
+              resultUsability: "unusable"
+            });
+            return attached.ok
+              ? { ok: true as const, state: attached.state, value: null }
+              : { ok: false as const, code: "workspace_reservation_failed", message: attached.error };
+          });
+          return fail(
+            "workspace_reservation_failed",
+            reserved.error,
+            {
+              ...attemptSnapshot(failed.ok ? failed.state : lastState, attemptId),
+              recoveryRecommended: !failed.ok
+            }
+          );
+        }
+        const bindingMut = await options.state.mutate((current) => {
+          const currentAttempt = getFeatureSprintExecutionAttempt(current, attemptId!);
+          if (!currentAttempt) {
+            return { ok: false as const, code: "workspace_binding_failed", message: "Attempt disappeared before workspace binding persisted." };
+          }
+          const attached = attachFeatureSprintExecutionAttemptWorkspaceBinding(current, {
+            attemptId: attemptId!,
+            expectedBinding: buildAttemptBindingFromAttempt(currentAttempt),
+            workspaceBinding: reserved.workspaceBinding,
+            now: nowIso()
+          });
+          return attached.ok
+            ? { ok: true as const, state: attached.state, value: attached.attempt }
+            : { ok: false as const, code: "workspace_binding_failed", message: attached.error };
+        });
+        if (!bindingMut.ok) {
+          return isStatePortFailure(bindingMut)
+            ? failForStatePort("workspace_binding_failed", bindingMut, {
+                ...attemptSnapshot(lastState, attemptId),
+                recoveryRecommended: true
+              })
+            : fail("workspace_binding_failed", bindingMut.message, {
+                ...attemptSnapshot(lastState, attemptId),
+                recoveryRecommended: true
+              });
+        }
+        lastState = bindingMut.state;
+        workspaceAttempt = bindingMut.value;
+        audit?.("workspace_binding_persisted", {
+          attemptId,
+          worktreePath: workspaceAttempt.workspaceBinding?.worktreePath,
+          branchName: workspaceAttempt.workspaceBinding?.branchName
+        });
+      }
       const packet = isCorrection
         ? buildFeatureStepCorrectionHandoffPacket(lastState, plan.id, attempt.stepId)
         : isReview && attempt.purpose === "rereview"
@@ -893,18 +979,20 @@ export function createFeatureSprintWorkerOrchestration(
         });
       }
 
-      const binding = buildAttemptBindingFromAttempt(attempt);
-      const profile = attempt.profile;
+      const binding = buildAttemptBindingFromAttempt(workspaceAttempt);
+      const profile = workspaceAttempt.profile;
 
-      // 5. History + link + running (persisted together) BEFORE runner POST
-      const runningMut = await options.state.mutate((current) => {
+      // 5. Persist the exact history identity before the external launch. Running is
+      // deliberately recorded only after the runner port has accepted the launch call.
+      const historyMut = await options.state.mutate((current) => {
         const history = createFeatureSprintRunnerRun(current, {
           profile,
           cardId: plan.cardId,
           ...historyAttributionFromExecutionContext(executionContextResult.context),
           planId: plan.id,
-          stepId: attempt.stepId ?? plan.currentStepId,
-          repoPath: project?.repoPath
+          stepId: workspaceAttempt.stepId ?? plan.currentStepId,
+          repoPath: workspaceAttempt.workspaceBinding?.repoPath ?? project?.repoPath,
+          workspaceBinding: workspaceAttempt.workspaceBinding
         });
         if (!history.ok) {
           return {
@@ -922,38 +1010,30 @@ export function createFeatureSprintWorkerOrchestration(
         if (!linked.ok) {
           return { ok: false, code: "running_persist_failed", message: linked.error };
         }
-        const running = markFeatureSprintExecutionAttemptRunning(
-          linked.state,
-          attemptId!,
-          nowIso()
-        );
-        if (!running.ok) {
-          return { ok: false, code: "running_persist_failed", message: running.error };
-        }
         return {
           ok: true,
-          state: running.state,
-          value: { historyRunId: history.runId, attempt: running.attempt }
+          state: linked.state,
+          value: { historyRunId: history.runId, attempt: linked.attempt }
         };
       });
 
-      if (!runningMut.ok) {
-        if (isStatePortFailure(runningMut)) {
-          return failForStatePort("running_persist_failed", runningMut, {
+      if (!historyMut.ok) {
+        if (isStatePortFailure(historyMut)) {
+          return failForStatePort("running_persist_failed", historyMut, {
             ...attemptSnapshot(lastState, attemptId),
             recoveryRecommended: true
           });
         }
-        const detail = runningMut.detailCode;
+        const detail = historyMut.detailCode;
         return fail(
           detail === "history_create_failed" ? "history_create_failed" : "running_persist_failed",
-          runningMut.message,
+          historyMut.message,
           { ...attemptSnapshot(lastState, attemptId), recoveryRecommended: true }
         );
       }
-      lastState = runningMut.state;
-      historyRunId = runningMut.value.historyRunId;
-      audit?.("running_persisted", { attemptId, historyRunId });
+      lastState = historyMut.state;
+      historyRunId = historyMut.value.historyRunId;
+      audit?.("history_linked", { attemptId, historyRunId });
 
       // 6. Runner POST with exact attemptId + binding
       const request: FeatureSprintRunnerRequest = {
@@ -961,11 +1041,12 @@ export function createFeatureSprintWorkerOrchestration(
         promptMarkdown: packet.markdown,
         cardId: plan.cardId,
         planId: plan.id,
-        stepId: attempt.stepId ?? plan.currentStepId,
-        repoPath: project?.repoPath,
+        stepId: workspaceAttempt.stepId ?? plan.currentStepId,
+        repoPath: workspaceAttempt.workspaceBinding?.repoPath ?? project?.repoPath,
         executionContext: executionContextResult.context,
         attemptId: attemptId!,
         attemptBinding: binding,
+        workspaceBinding: workspaceAttempt.workspaceBinding,
         ...(isReview
           ? {}
           : {
@@ -975,8 +1056,35 @@ export function createFeatureSprintWorkerOrchestration(
             })
       };
 
+      // Calling the runner port is the existing launch-acceptance boundary. Do this
+      // only after binding and history are durable, then persist running before wait.
       transportMayHaveOccurred = true;
-      const response = await options.runner.run(request);
+      const responsePromise = options.runner.run(request);
+      const runningMut = await options.state.mutate((current) => {
+        const running = markFeatureSprintExecutionAttemptRunning(current, attemptId!, nowIso());
+        return running.ok
+          ? { ok: true as const, state: running.state, value: running.attempt }
+          : { ok: false as const, code: "running_persist_failed", message: running.error };
+      });
+      if (!runningMut.ok) {
+        void responsePromise.catch(() => undefined);
+        return isStatePortFailure(runningMut)
+          ? failForStatePort("running_persist_failed", runningMut, {
+              ...attemptSnapshot(lastState, attemptId),
+              historyRunId,
+              runnerTransportMayHaveOccurred: true,
+              recoveryRecommended: true
+            })
+          : fail("running_persist_failed", runningMut.message, {
+              ...attemptSnapshot(lastState, attemptId),
+              historyRunId,
+              runnerTransportMayHaveOccurred: true,
+              recoveryRecommended: true
+            });
+      }
+      lastState = runningMut.state;
+      audit?.("running_persisted", { attemptId, historyRunId });
+      const response = await responsePromise;
       audit?.("runner_response", { attemptId, ok: response.ok });
 
       if (
@@ -1186,6 +1294,43 @@ export function createFeatureSprintWorkerOrchestration(
           recoveryRecommended: false
         }
       );
+    }
+
+    if (isImplementationProfile(local.profile)) {
+      const bindingProblem = !local.workspaceBinding
+        ? "Open legacy implementation attempt has no durable workspace binding."
+        : status.status !== "unknown" &&
+            (!status.workspaceBinding ||
+              !featureSprintWorkspaceBindingsEqual(status.workspaceBinding, local.workspaceBinding))
+          ? "Runner status workspace identity is missing or conflicts with the durable attempt."
+          : undefined;
+      if (bindingProblem) {
+        const marked = await options.state.mutate((current) => {
+          const ambiguous = markFeatureSprintExecutionAttemptAmbiguous(
+            current,
+            input.attemptId,
+            bindingProblem!
+          );
+          return ambiguous.ok
+            ? { ok: true as const, state: ambiguous.state, value: ambiguous.attempt }
+            : { ok: false as const, code: "persist_failed", message: ambiguous.error };
+        });
+        const partial = {
+          attemptId: input.attemptId,
+          attemptStatus: local.status,
+          historyRunId: local.historyRunId,
+          recoveryRecommended: true
+        };
+        if (!marked.ok) {
+          return isStatePortFailure(marked)
+            ? failForStatePort("recovery_persist_failed", marked, partial)
+            : fail("recovery_persist_failed", marked.message, partial);
+        }
+        return fail("identity_conflict", bindingProblem, {
+          ...partial,
+          attemptStatus: marked.value.status
+        });
+      }
     }
 
     if (status.status === "identity_conflict" || status.identityConflict) {
@@ -1434,10 +1579,12 @@ export function createFeatureSprintWorkerOrchestration(
 
 /** Default HTTP runner port using the existing runner client. */
 export function createHttpFeatureSprintWorkerRunnerPort(deps: {
+  reserveWorkspace: FeatureSprintWorkerRunnerPort["reserveWorkspace"];
   run: (request: FeatureSprintRunnerRequest) => Promise<FeatureSprintRunnerResponse>;
   getAttemptStatus: (attemptId: string) => Promise<FeatureSprintAttemptStatusResponse>;
 }): FeatureSprintWorkerRunnerPort {
   return {
+    reserveWorkspace: (request) => deps.reserveWorkspace(request),
     run: (request) => deps.run(request),
     getAttemptStatus: (attemptId) => deps.getAttemptStatus(attemptId)
   };

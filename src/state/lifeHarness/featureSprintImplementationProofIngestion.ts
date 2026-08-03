@@ -17,6 +17,7 @@ import { findTaskInFeatureSprintMap } from "../../core/featureSprintMap";
 import { getNextFeatureSprintLegalAction } from "../../core/featureSprintNextLegalAction";
 import {
   capGitMetadataFields,
+  featureSprintWorkspaceBindingsEqual,
   hasStructuredFeatureSprintRunnerEnvelope,
   isImplementationProfile,
   type FeatureSprintRunnerResponse
@@ -191,6 +192,17 @@ function cleanOptional(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/** Runner evidence is captured from git in the assigned workspace and must stay relative. */
+function hasUnsafeWorkspaceEvidencePath(value: string): boolean {
+  const normalized = value.trim().replace(/\\/g, "/");
+  return (
+    !normalized ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized) ||
+    normalized.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+  );
+}
+
 function historyMatchesExactResult(
   history: HarnessFeatureSprintRunnerRun,
   response: FeatureSprintRunnerResponse
@@ -204,6 +216,7 @@ function historyMatchesExactResult(
     history.completedAt === response.completedAt &&
     history.diffStat === cleanOptional(metadata.diffStat) &&
     history.gitStatus === cleanOptional(metadata.gitStatus) &&
+    featureSprintWorkspaceBindingsEqual(history.workspaceBinding, response.workspaceBinding) &&
     jsonEqual(history.changedFiles ?? [], metadata.changedFiles ?? []) &&
     jsonEqual(history.verificationResults ?? [], metadata.verificationResults ?? [])
   );
@@ -373,6 +386,19 @@ function prepareOwnedProof(
   ) {
     return { ok: false, failure: fail(input, "ownership_mismatch", "Attempt implementation ownership is incomplete or incompatible.", partial) };
   }
+  if (!attempt.workspaceBinding) {
+    return { ok: false, failure: fail(input, "ownership_mismatch", "Implementation attempt has no durable workspace binding.", partial) };
+  }
+  if (
+    !featureSprintWorkspaceBindingsEqual(attempt.workspaceBinding, attempt.result.workspaceBinding) ||
+    attempt.result.worktreePath !== attempt.workspaceBinding.worktreePath ||
+    attempt.result.branchName !== attempt.workspaceBinding.branchName
+  ) {
+    return { ok: false, failure: fail(input, "ownership_mismatch", "Runner response workspace identity conflicts with the durable attempt.", partial) };
+  }
+  if ((attempt.result.changedFiles ?? []).some(hasUnsafeWorkspaceEvidencePath)) {
+    return { ok: false, failure: fail(input, "ownership_mismatch", "Runner changed-file evidence must be relative to the assigned workspace.", partial) };
+  }
   const launchAudit = plan.actionAuditLog?.find(
     (entry) =>
       entry.actionId === attempt.actionId &&
@@ -410,6 +436,7 @@ function prepareOwnedProof(
   }
   if (
     historyConflictsWithFeatureSprintExecutionAttempt(history, attempt) ||
+    !featureSprintWorkspaceBindingsEqual(history.workspaceBinding, attempt.workspaceBinding) ||
     !historyMatchesExactResult(history, attempt.result)
   ) {
     return { ok: false, failure: fail(input, "history_incompatible", "Linked runner history is incompatible with the exact attempt result.", partial) };

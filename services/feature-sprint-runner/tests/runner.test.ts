@@ -248,7 +248,9 @@ describe("feature-sprint-runner", () => {
       throw new Error("Expected worktreePath in response.");
     }
 
-    expect(result.body.worktreePath).toContain(resolveWorktreeRoot());
+    expect(result.body.worktreePath.replace(/\\/g, "/")).toContain(
+      resolveWorktreeRoot().replace(/\\/g, "/")
+    );
     expect(result.body.branchName).toBeTruthy();
     expect(result.body.changedFiles?.length).toBeGreaterThan(0);
     expect(result.body.diffStat).toBeTruthy();

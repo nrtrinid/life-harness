@@ -3,6 +3,8 @@ import { mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { validateImplementationWorkspace } from "./phaseSafety";
+
 const BRANCH_MAX_LENGTH = 80;
 
 export type CreateFeatureWorktreeInput = {
@@ -136,4 +138,25 @@ export async function createFeatureWorktree(
     branchName,
     repoTopLevel: validated.repoTopLevel
   };
+}
+
+/** Validate a controller-reserved worktree before a runner is allowed to use it. */
+export async function validateFeatureWorktreeBinding(input: {
+  repoPath: string;
+  worktreePath: string;
+  branchName: string;
+}): Promise<{ ok: true; repoTopLevel: string } | { ok: false; error: string }> {
+  const repository = await validateGitRepo(input.repoPath);
+  if (!repository.ok) {
+    return repository;
+  }
+  const workspace = await validateImplementationWorkspace(input.worktreePath, repository.repoTopLevel);
+  if (!workspace.ok) {
+    return { ok: false, error: workspace.error };
+  }
+  const branch = await runGit(input.worktreePath, ["branch", "--show-current"]);
+  if (!branch.ok || branch.stdout !== input.branchName) {
+    return { ok: false, error: "Reserved worktree branch does not match the durable workspace binding." };
+  }
+  return { ok: true, repoTopLevel: repository.repoTopLevel };
 }

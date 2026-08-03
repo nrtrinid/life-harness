@@ -3,9 +3,15 @@ import { createId, nowIso } from "./ids";
 import type {
   FeatureSprintRunnerAttemptBinding,
   FeatureSprintRunnerProfile,
-  FeatureSprintRunnerResponse
+  FeatureSprintRunnerResponse,
+  FeatureSprintWorkspaceBinding
 } from "./featureSprintRunner";
-import { isReviewProfile } from "./featureSprintRunner";
+import {
+  featureSprintWorkspaceBindingsEqual,
+  isImplementationProfile,
+  isReviewProfile,
+  normalizeFeatureSprintWorkspaceBinding
+} from "./featureSprintRunner";
 import type {
   HarnessFeatureSprintExecutionAttempt,
   HarnessFeatureSprintExecutionAttemptStatus,
@@ -83,6 +89,29 @@ function replaceAttempt(
   const without = existing.filter((row) => row.attemptId !== attempt.attemptId);
   const next = [attempt, ...without].slice(0, MAX_FEATURE_SPRINT_EXECUTION_ATTEMPTS);
   return { ...data, featureSprintExecutionAttempts: next };
+}
+
+function bindingsMatch(
+  left: FeatureSprintAttemptBinding,
+  right: FeatureSprintAttemptBinding
+): boolean {
+  return (
+    left.planId === right.planId &&
+    left.actionId === right.actionId &&
+    left.stateRevision === right.stateRevision &&
+    left.profile === right.profile &&
+    (left.cardId ?? "") === (right.cardId ?? "") &&
+    (left.stepId ?? "") === (right.stepId ?? "") &&
+    (left.taskId ?? "") === (right.taskId ?? "") &&
+    (left.phase ?? "") === (right.phase ?? "") &&
+    (left.clarifiedSpecRevision ?? null) === (right.clarifiedSpecRevision ?? null) &&
+    (left.purpose ?? "") === (right.purpose ?? "") &&
+    (left.correctionCycle ?? null) === (right.correctionCycle ?? null) &&
+    (left.priorReviewAttemptId ?? "") === (right.priorReviewAttemptId ?? "") &&
+    (left.correctionAttemptId ?? "") === (right.correctionAttemptId ?? "") &&
+    (left.reviewCycleHandoffId ?? "") === (right.reviewCycleHandoffId ?? "") &&
+    featureSprintWorkspaceBindingsEqual(left.workspaceBinding, right.workspaceBinding)
+  );
 }
 
 export function claimFeatureSprintExecutionAttempt(
@@ -193,11 +222,58 @@ export function markFeatureSprintExecutionAttemptRunning(
   ) {
     return { ok: false, error: `Cannot mark running from status ${existing.status}.` };
   }
+  if (isImplementationProfile(existing.profile) && !existing.workspaceBinding) {
+    return { ok: false, error: "Implementation attempts require a durable workspace binding before running." };
+  }
   const attempt: HarnessFeatureSprintExecutionAttempt = {
     ...existing,
     status: "running",
     launchedAt: existing.launchedAt ?? now,
     updatedAt: now
+  };
+  return { ok: true, state: replaceAttempt(data, attempt), attempt };
+}
+
+/**
+ * Atomically attach the controller-reserved workspace after claim/launching.
+ * The immutable claim binding remains unchanged; the workspace becomes part of it only here.
+ */
+export function attachFeatureSprintExecutionAttemptWorkspaceBinding(
+  data: LifeHarnessData,
+  input: {
+    attemptId: string;
+    expectedBinding: FeatureSprintAttemptBinding;
+    workspaceBinding: FeatureSprintWorkspaceBinding;
+    now?: string;
+  }
+): { ok: true; state: LifeHarnessData; attempt: HarnessFeatureSprintExecutionAttempt } | { ok: false; error: string } {
+  const existing = getFeatureSprintExecutionAttempt(data, input.attemptId);
+  if (!existing) {
+    return { ok: false, error: "Execution attempt not found." };
+  }
+  if (existing.status !== "claimed" && existing.status !== "launching") {
+    return { ok: false, error: `Cannot bind workspace from status ${existing.status}.` };
+  }
+  const normalized = normalizeFeatureSprintWorkspaceBinding(input.workspaceBinding);
+  if (!normalized) {
+    return { ok: false, error: "Workspace binding is invalid." };
+  }
+  const currentBinding = buildAttemptBindingFromAttempt(existing);
+  const expectedWithoutWorkspace = { ...input.expectedBinding, workspaceBinding: undefined };
+  const currentWithoutWorkspace = { ...currentBinding, workspaceBinding: undefined };
+  if (!bindingsMatch(currentWithoutWorkspace, expectedWithoutWorkspace)) {
+    return { ok: false, error: "Workspace binding does not match the immutable attempt identity." };
+  }
+  if (existing.workspaceBinding) {
+    if (featureSprintWorkspaceBindingsEqual(existing.workspaceBinding, normalized)) {
+      return { ok: true, state: data, attempt: existing };
+    }
+    return { ok: false, error: "Execution attempt is already bound to a different workspace." };
+  }
+  const attempt: HarnessFeatureSprintExecutionAttempt = {
+    ...existing,
+    workspaceBinding: normalized,
+    updatedAt: input.now ?? nowIso()
   };
   return { ok: true, state: replaceAttempt(data, attempt), attempt };
 }
@@ -227,6 +303,24 @@ export function historyConflictsWithFeatureSprintExecutionAttempt(
   }
   if (attempt.phase && run.mapPhase && run.mapPhase !== attempt.phase) {
     return true;
+  }
+  if (
+    attempt.workspaceBinding &&
+    (!run.workspaceBinding ||
+      !featureSprintWorkspaceBindingsEqual(run.workspaceBinding, attempt.workspaceBinding))
+  ) {
+    return true;
+  }
+  if (attempt.workspaceBinding) {
+    if (run.repoPath && run.repoPath.replace(/\\/g, "/") !== attempt.workspaceBinding.repoPath) {
+      return true;
+    }
+    if (run.worktreePath && run.worktreePath.replace(/\\/g, "/") !== attempt.workspaceBinding.worktreePath) {
+      return true;
+    }
+    if (run.branchName && run.branchName !== attempt.workspaceBinding.branchName) {
+      return true;
+    }
   }
   return false;
 }
@@ -292,6 +386,27 @@ export function attachFeatureSprintExecutionAttemptResponse(
   }
   if (existing.status === "reconciled" || existing.status === "abandoned") {
     return { ok: false, error: `Cannot attach response to ${existing.status} attempt.` };
+  }
+
+  if (isImplementationProfile(existing.profile) && !existing.workspaceBinding && response.ok) {
+    return { ok: false, error: "Implementation attempts require a durable workspace binding before a successful response can attach." };
+  }
+
+  if (isImplementationProfile(existing.profile) && existing.workspaceBinding) {
+    const responseBinding = response.workspaceBinding
+      ? normalizeFeatureSprintWorkspaceBinding(response.workspaceBinding)
+      : response.worktreePath && response.branchName
+        ? normalizeFeatureSprintWorkspaceBinding({
+            repoPath: existing.workspaceBinding.repoPath,
+            worktreePath: response.worktreePath,
+            branchName: response.branchName
+          })
+        : undefined;
+    if ((response.workspaceBinding && !responseBinding) ||
+      (responseBinding && !featureSprintWorkspaceBindingsEqual(responseBinding, existing.workspaceBinding)) ||
+      (response.ok && !responseBinding)) {
+      return { ok: false, error: "Runner response workspace identity is missing or conflicts with the durable attempt." };
+    }
   }
 
   const now = options.now ?? nowIso();
@@ -395,6 +510,24 @@ export function reconcileFeatureSprintExecutionAttempt(
       error: "Only attempts with a persisted response can be reconciled."
     };
   }
+  if (
+    isImplementationProfile(existing.profile) &&
+    (!existing.workspaceBinding ||
+      !existing.result ||
+      !featureSprintWorkspaceBindingsEqual(
+        existing.result.workspaceBinding ??
+          (existing.result.worktreePath && existing.result.branchName
+            ? {
+                repoPath: existing.workspaceBinding.repoPath,
+                worktreePath: existing.result.worktreePath,
+                branchName: existing.result.branchName
+              }
+            : undefined),
+        existing.workspaceBinding
+      ))
+  ) {
+    return { ok: false, error: "Implementation attempt cannot reconcile without an exact durable workspace response." };
+  }
   const attempt: HarnessFeatureSprintExecutionAttempt = {
     ...existing,
     status: "reconciled",
@@ -421,6 +554,7 @@ export function buildAttemptBindingFromAttempt(
     correctionCycle: attempt.correctionCycle,
     priorReviewAttemptId: attempt.priorReviewAttemptId,
     correctionAttemptId: attempt.correctionAttemptId,
-    reviewCycleHandoffId: attempt.reviewCycleHandoffId
+    reviewCycleHandoffId: attempt.reviewCycleHandoffId,
+    workspaceBinding: attempt.workspaceBinding
   };
 }

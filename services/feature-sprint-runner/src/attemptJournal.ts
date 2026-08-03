@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   FEATURE_SPRINT_RUNNER_DIFF_TEXT_MAX,
+  featureSprintWorkspaceBindingsEqual,
   type FeatureSprintAttemptJournalStatus,
   type FeatureSprintAttemptStatusResponse,
   type FeatureSprintRunnerAttemptBinding,
@@ -102,9 +103,10 @@ export function capJournalResult(
     gitStatus: capText(result.gitStatus, 8_000),
     diffStat: capText(result.diffStat, 8_000),
     diffText: capText(result.diffText, FEATURE_SPRINT_RUNNER_DIFF_TEXT_MAX),
-    // Never persist host filesystem paths into the durable journal.
+    // stdout artifacts are process-local, but the reserved workspace is durable attempt ownership.
     stdoutPath: undefined,
-    worktreePath: undefined
+    worktreePath: result.workspaceBinding?.worktreePath ?? result.worktreePath,
+    branchName: result.workspaceBinding?.branchName ?? result.branchName
   };
 }
 
@@ -127,6 +129,7 @@ export function bindingsEqual(
     (a.priorReviewAttemptId ?? "") === (b.priorReviewAttemptId ?? "") &&
     (a.correctionAttemptId ?? "") === (b.correctionAttemptId ?? "") &&
     (a.reviewCycleHandoffId ?? "") === (b.reviewCycleHandoffId ?? "")
+    && featureSprintWorkspaceBindingsEqual(a.workspaceBinding, b.workspaceBinding)
   );
 }
 
@@ -210,7 +213,8 @@ export function journalRecordToStatusResponse(
     runId: record.runId,
     result: record.result,
     error: record.failureMessage,
-    providerSpawned: record.providerSpawned
+    providerSpawned: record.providerSpawned,
+    workspaceBinding: record.identity.workspaceBinding
   };
 }
 

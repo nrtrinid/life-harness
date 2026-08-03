@@ -8,6 +8,7 @@ import type {
   FeatureSprintRunnerResultUsability,
   FeatureSprintRunnerTerminationReason,
   FeatureSprintVerificationResult,
+  FeatureSprintWorkspaceBinding,
   FeatureSprintWorktreeCleanupStatus
 } from "./featureSprintRunner";
 
@@ -804,6 +805,8 @@ export type HarnessFeatureSprintExecutionAttempt = {
   priorReviewAttemptId?: string;
   correctionAttemptId?: string;
   reviewCycleHandoffId?: string;
+  /** Exact workspace reserved before a durable implementation launch. */
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
   launchedAt?: string;
   responseReceivedAt?: string;
   reconciledAt?: string;
@@ -829,6 +832,8 @@ export type HarnessFeatureSprintRunnerRun = {
   taskId?: string;
   mapPhase?: HarnessFeatureSprintMapPhase;
   repoPath?: string;
+  /** Exact workspace identity for durable implementation history. */
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
   commandPreview?: string;
   outputExcerpt?: string;
   outputText?: string;

@@ -9,7 +9,9 @@ import {
   resolveProfileProvider,
   type FeatureSprintRunnerProfile,
   type FeatureSprintRunnerRequest,
-  type FeatureSprintRunnerResponse
+  type FeatureSprintRunnerResponse,
+  type FeatureSprintWorkspaceReservationRequest,
+  type FeatureSprintWorkspaceReservationResponse
 } from "../../../src/core/featureSprintRunner";
 import { buildAgentSpawnSpec, type AgentSpawnSpec } from "./agentSpawn";
 import { buildCodexArgs } from "./codexArgs";
@@ -18,8 +20,7 @@ import { captureChangedFiles, captureGitMetadata } from "./gitCapture";
 import { buildMockRunnerOutput } from "./mockOutput";
 import {
   captureReadonlyBaseline,
-  detectReadonlyMutations,
-  validateImplementationWorkspace
+  detectReadonlyMutations
 } from "./phaseSafety";
 import {
   checkRealCodexGate,
@@ -34,7 +35,7 @@ import { buildRunnerResult } from "./resultEnvelope";
 import { assessCompletedRunUsability } from "./resultUsability";
 import { spawnAgentProcess } from "./spawnAgent";
 import { extractResolvedModelFromCursorOutput } from "./cursorModel";
-import { createFeatureWorktree } from "./worktree";
+import { createFeatureWorktree, validateFeatureWorktreeBinding } from "./worktree";
 import { runVerificationCommands } from "./verification";
 
 function resolveCursorOutputFormatEnv(): "text" | "json" | "stream-json" {
@@ -74,8 +75,76 @@ function withRequestContext(
   return buildRunnerResult({
     ...input,
     executionContext:
-      input.executionContext !== undefined ? input.executionContext : request.executionContext
+      input.executionContext !== undefined ? input.executionContext : request.executionContext,
+    workspaceBinding:
+      input.workspaceBinding !== undefined ? input.workspaceBinding : request.workspaceBinding
   });
+}
+
+/** Creates the linked worktree before the controller persists its exact binding. */
+export async function reserveFeatureSprintWorkspace(
+  request: FeatureSprintWorkspaceReservationRequest
+): Promise<FeatureSprintWorkspaceReservationResponse> {
+  const worktree = await createFeatureWorktree({
+    repoPath: request.repoPath,
+    baseRef: request.worktree?.baseRef,
+    branchHint: request.worktree?.branchName,
+    cardId: request.cardId,
+    planId: request.planId
+  });
+  if (!worktree.ok) {
+    return { ok: false, error: worktree.error };
+  }
+  const validated = await validateFeatureWorktreeBinding({
+    repoPath: worktree.repoTopLevel,
+    worktreePath: worktree.worktreePath,
+    branchName: worktree.branchName
+  });
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+  return {
+    ok: true,
+    workspaceBinding: {
+      repoPath: worktree.repoTopLevel.replace(/\\/g, "/"),
+      worktreePath: worktree.worktreePath.replace(/\\/g, "/"),
+      branchName: worktree.branchName
+    }
+  };
+}
+
+async function resolveImplementationWorkspace(request: FeatureSprintRunnerRequest): Promise<
+  | { ok: true; repoTopLevel: string; worktreePath: string; branchName: string }
+  | { ok: false; error: string }
+> {
+  if (request.workspaceBinding) {
+    const validated = await validateFeatureWorktreeBinding(request.workspaceBinding);
+    if (!validated.ok) {
+      return validated;
+    }
+    return {
+      ok: true,
+      repoTopLevel: validated.repoTopLevel,
+      worktreePath: request.workspaceBinding.worktreePath,
+      branchName: request.workspaceBinding.branchName
+    };
+  }
+
+  const reserved = await reserveFeatureSprintWorkspace({
+    repoPath: request.repoPath!,
+    worktree: request.worktree,
+    cardId: request.cardId,
+    planId: request.planId
+  });
+  if (!reserved.ok) {
+    return reserved;
+  }
+  return {
+    ok: true,
+    repoTopLevel: reserved.workspaceBinding.repoPath,
+    worktreePath: reserved.workspaceBinding.worktreePath,
+    branchName: reserved.workspaceBinding.branchName
+  };
 }
 
 function truncateOutput(text: string, maxChars: number): string {
@@ -550,14 +619,7 @@ async function runMockImplementation(
   startedAt: string
 ): Promise<FeatureSprintRunnerResponse> {
   const mode = resolveRunnerMode();
-  const worktree = await createFeatureWorktree({
-    repoPath: request.repoPath!,
-    baseRef: request.worktree?.baseRef,
-    branchHint: request.worktree?.branchName,
-    cardId: request.cardId,
-    planId: request.planId
-  });
-
+  const worktree = await resolveImplementationWorkspace(request);
   if (!worktree.ok) {
     return withRequestContext(request, {
       ok: false,
@@ -568,25 +630,6 @@ async function runMockImplementation(
       terminationReason: "worktree_invalid",
       failureClass: "runner",
       diagnosticMessage: worktree.error
-    });
-  }
-
-  const workspaceCheck = await validateImplementationWorkspace(
-    worktree.worktreePath,
-    worktree.repoTopLevel
-  );
-  if (!workspaceCheck.ok) {
-    return withRequestContext(request, {
-      ok: false,
-      profile: request.profile,
-      runnerMode: mode,
-      error: workspaceCheck.error,
-      startedAt,
-      worktreePath: worktree.worktreePath,
-      branchName: worktree.branchName,
-      terminationReason: "worktree_invalid",
-      failureClass: "runner",
-      diagnosticMessage: workspaceCheck.error
     });
   }
 
@@ -679,14 +722,7 @@ async function runRealImplementation(
     });
   }
 
-  const worktree = await createFeatureWorktree({
-    repoPath: request.repoPath!,
-    baseRef: request.worktree?.baseRef,
-    branchHint: request.worktree?.branchName,
-    cardId: request.cardId,
-    planId: request.planId
-  });
-
+  const worktree = await resolveImplementationWorkspace(request);
   if (!worktree.ok) {
     return withRequestContext(request, {
       ok: false,
@@ -697,25 +733,6 @@ async function runRealImplementation(
       terminationReason: "worktree_invalid",
       failureClass: "runner",
       diagnosticMessage: worktree.error
-    });
-  }
-
-  const workspaceCheck = await validateImplementationWorkspace(
-    worktree.worktreePath,
-    worktree.repoTopLevel
-  );
-  if (!workspaceCheck.ok) {
-    return withRequestContext(request, {
-      ok: false,
-      profile: request.profile,
-      runnerMode: mode,
-      error: workspaceCheck.error,
-      startedAt,
-      worktreePath: worktree.worktreePath,
-      branchName: worktree.branchName,
-      terminationReason: "worktree_invalid",
-      failureClass: "runner",
-      diagnosticMessage: workspaceCheck.error
     });
   }
 

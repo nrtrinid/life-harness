@@ -112,6 +112,7 @@ import {
   getFeatureSprintAttemptStatus,
   guardRunnerAgentAvailability,
   resolveFeatureSprintRunnerToken,
+  reserveFeatureSprintWorkspace,
   runFeatureSprintPacket,
   summarizeVerificationResults,
   type FeatureSprintRunnerHealthProbe
@@ -475,6 +476,7 @@ export default function CardDetailScreen() {
     createFeatureSprintWorkerOrchestration({
       state: featureSprintOrchestrationStatePort,
       runner: createHttpFeatureSprintWorkerRunnerPort({
+        reserveWorkspace: reserveFeatureSprintWorkspace,
         run: runFeatureSprintPacket,
         getAttemptStatus: getFeatureSprintAttemptStatus
       }),

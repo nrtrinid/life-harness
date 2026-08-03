@@ -158,15 +158,27 @@ async function readyCorrection(
   ];
   const requests: FeatureSprintRunnerRequest[] = [];
   const runner = {
+    reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+      ok: true as const,
+      workspaceBinding: {
+        repoPath: request.repoPath,
+        worktreePath: "C:/tmp/life-harness-feature-worktrees/correction-proof",
+        branchName: "life-harness/correction-proof"
+      }
+    })),
     run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
       requests.push(request);
+      let response: FeatureSprintRunnerResponse;
       if (request.attemptBinding?.purpose === "correction") {
-        return correctionFactory(request);
+        response = correctionFactory(request);
+      } else if (isReviewProfile(request.profile)) {
+        response = reviewResponse(request);
+      } else {
+        response = implementationResponse(request);
       }
-      if (isReviewProfile(request.profile)) {
-        return reviewResponse(request);
-      }
-      return implementationResponse(request);
+      return request.workspaceBinding
+        ? { ...response, workspaceBinding: request.workspaceBinding, worktreePath: request.workspaceBinding.worktreePath, branchName: request.workspaceBinding.branchName }
+        : response;
     }),
     getAttemptStatus: vi.fn()
   };

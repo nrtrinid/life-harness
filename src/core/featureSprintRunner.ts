@@ -23,6 +23,24 @@ export type FeatureSprintRunnerWorktreeRequest = {
   branchName?: string;
 };
 
+/** Exact implementation workspace reserved by the controller before runner launch. */
+export type FeatureSprintWorkspaceBinding = {
+  repoPath: string;
+  worktreePath: string;
+  branchName: string;
+};
+
+export type FeatureSprintWorkspaceReservationRequest = {
+  repoPath: string;
+  worktree?: FeatureSprintRunnerWorktreeRequest;
+  cardId?: string;
+  planId?: string;
+};
+
+export type FeatureSprintWorkspaceReservationResponse =
+  | { ok: true; workspaceBinding: FeatureSprintWorkspaceBinding }
+  | { ok: false; error: string };
+
 export type FeatureSprintVerificationStatus =
   | "passed"
   | "failed"
@@ -130,6 +148,8 @@ export type FeatureSprintRunnerRequest = {
   repoPath?: string;
   timeoutMs?: number;
   worktree?: FeatureSprintRunnerWorktreeRequest;
+  /** Required for durable implementation attempts; created before runner launch. */
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
   verificationCommands?: string[];
   runVerification?: boolean;
   /**
@@ -169,6 +189,8 @@ export type FeatureSprintRunnerAttemptBinding = {
   correctionAttemptId?: string;
   /** Deterministic identity of the persisted review-cycle handoff snapshot. */
   reviewCycleHandoffId?: string;
+  /** Added only after the durable attempt has reserved an exact workspace. */
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
 };
 
 export type FeatureSprintAttemptJournalStatus =
@@ -189,6 +211,7 @@ export type FeatureSprintAttemptStatusResponse = {
   error?: string;
   identityConflict?: boolean;
   providerSpawned?: boolean;
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
 };
 
 /** Runner-side termination classification (optional; older clients ignore). */
@@ -246,6 +269,8 @@ export type FeatureSprintRunnerResponse = {
   stdoutPath?: string;
   worktreePath?: string;
   branchName?: string;
+  /** Runner-confirmed workspace identity for implementation responses. */
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
   gitStatus?: string;
   diffStat?: string;
   changedFiles?: string[];
@@ -506,6 +531,63 @@ function parseWorktreeRequest(
   return worktree;
 }
 
+function hasUnsafePathSegments(value: string): boolean {
+  if (!value.trim()) {
+    return true;
+  }
+  if (value.includes("\0") || value.startsWith("~")) {
+    return true;
+  }
+  return value.split(/[/\\]/).some((segment) => segment === "..");
+}
+
+function normalizeWorkspacePath(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed || hasUnsafePathSegments(trimmed)) {
+    return undefined;
+  }
+  return trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+export function normalizeFeatureSprintWorkspaceBinding(
+  value: unknown
+): FeatureSprintWorkspaceBinding | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const repoPath =
+    typeof record.repoPath === "string" ? normalizeWorkspacePath(record.repoPath) : undefined;
+  const worktreePath =
+    typeof record.worktreePath === "string"
+      ? normalizeWorkspacePath(record.worktreePath)
+      : undefined;
+  const branchName = cleanOptional(
+    typeof record.branchName === "string" ? record.branchName : undefined
+  );
+  if (!repoPath || !worktreePath || !branchName || hasUnsafePathSegments(branchName)) {
+    return undefined;
+  }
+  return { repoPath, worktreePath, branchName };
+}
+
+export function featureSprintWorkspaceBindingsEqual(
+  left: FeatureSprintWorkspaceBinding | undefined,
+  right: FeatureSprintWorkspaceBinding | undefined
+): boolean {
+  if (!left || !right) {
+    return left === right;
+  }
+  return (
+    normalizeFeatureSprintWorkspaceBinding(left)?.repoPath ===
+      normalizeFeatureSprintWorkspaceBinding(right)?.repoPath &&
+    normalizeFeatureSprintWorkspaceBinding(left)?.worktreePath ===
+      normalizeFeatureSprintWorkspaceBinding(right)?.worktreePath &&
+    normalizeFeatureSprintWorkspaceBinding(left)?.branchName ===
+      normalizeFeatureSprintWorkspaceBinding(right)?.branchName
+  );
+}
+
 export const FEATURE_SPRINT_RUNNER_DIFF_TRUNCATION_MARKER = `[truncated at ${FEATURE_SPRINT_RUNNER_DIFF_TEXT_MAX.toLocaleString()} characters]`;
 
 export function capDiffText(value: string | undefined): string | undefined {
@@ -727,9 +809,16 @@ export function validateFeatureSprintRunnerRequest(
 
   const repoPath = cleanOptional(typeof record.repoPath === "string" ? record.repoPath : undefined);
   const worktree = parseWorktreeRequest(record.worktree);
+  const workspaceBinding =
+    record.workspaceBinding === undefined
+      ? undefined
+      : normalizeFeatureSprintWorkspaceBinding(record.workspaceBinding);
 
   if (record.worktree !== undefined && !worktree) {
     return { ok: false, error: "worktree must be an object with optional enabled/baseRef/branchName." };
+  }
+  if (record.workspaceBinding !== undefined && !workspaceBinding) {
+    return { ok: false, error: "workspaceBinding requires safe repoPath, worktreePath, and branchName." };
   }
 
   const verificationParsed = parseVerificationCommands(record.verificationCommands);
@@ -752,6 +841,12 @@ export function validateFeatureSprintRunnerRequest(
     if (worktree?.enabled !== true) {
       return { ok: false, error: `${record.profile} requires worktree.enabled === true.` };
     }
+    if (record.attemptId !== undefined && !workspaceBinding) {
+      return { ok: false, error: `${record.profile} durable attempts require workspaceBinding.` };
+    }
+    if (workspaceBinding && normalizeWorkspacePath(repoPath) !== workspaceBinding.repoPath) {
+      return { ok: false, error: "workspaceBinding.repoPath must match repoPath." };
+    }
   } else if (runVerification || verificationParsed.commands.length > 0) {
     return {
       ok: false,
@@ -767,7 +862,8 @@ export function validateFeatureSprintRunnerRequest(
     stepId: cleanOptional(typeof record.stepId === "string" ? record.stepId : undefined),
     repoPath,
     timeoutMs,
-    worktree
+    worktree,
+    workspaceBinding
   };
 
   if ("executionContext" in record) {
@@ -794,6 +890,12 @@ export function validateFeatureSprintRunnerRequest(
       return bindingParsed;
     }
     request.attemptBinding = bindingParsed.binding;
+    if (
+      isImplementationProfile(record.profile) &&
+      !featureSprintWorkspaceBindingsEqual(request.workspaceBinding, bindingParsed.binding.workspaceBinding)
+    ) {
+      return { ok: false, error: "attemptBinding.workspaceBinding must match workspaceBinding." };
+    }
   } else if (record.attemptBinding !== undefined) {
     return { ok: false, error: "attemptBinding requires attemptId." };
   }
@@ -905,20 +1007,43 @@ function parseAttemptBinding(
   if (reviewCycleHandoffId) {
     binding.reviewCycleHandoffId = reviewCycleHandoffId;
   }
+  if (record.workspaceBinding !== undefined) {
+    const workspaceBinding = normalizeFeatureSprintWorkspaceBinding(record.workspaceBinding);
+    if (!workspaceBinding) {
+      return { ok: false, error: "attemptBinding.workspaceBinding is invalid." };
+    }
+    binding.workspaceBinding = workspaceBinding;
+  }
   return { ok: true, binding };
 }
 
-function hasUnsafePathSegments(value: string): boolean {
-  if (!value.trim()) {
-    return true;
+export function validateFeatureSprintWorkspaceReservationRequest(
+  value: unknown
+):
+  | { ok: true; request: FeatureSprintWorkspaceReservationRequest }
+  | { ok: false; error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, error: "Workspace reservation request must be an object." };
   }
-  if (value.includes("\0")) {
-    return true;
+  const record = value as Record<string, unknown>;
+  const repoPath =
+    typeof record.repoPath === "string" ? normalizeWorkspacePath(record.repoPath) : undefined;
+  if (!repoPath) {
+    return { ok: false, error: "Workspace reservation requires a safe repoPath." };
   }
-  if (value.startsWith("~")) {
-    return true;
+  const worktree = parseWorktreeRequest(record.worktree);
+  if (record.worktree !== undefined && !worktree) {
+    return { ok: false, error: "worktree must be an object with optional enabled/baseRef/branchName." };
   }
-  return value.split(/[/\\]/).some((segment) => segment === "..");
+  return {
+    ok: true,
+    request: {
+      repoPath,
+      worktree,
+      cardId: cleanOptional(typeof record.cardId === "string" ? record.cardId : undefined),
+      planId: cleanOptional(typeof record.planId === "string" ? record.planId : undefined)
+    }
+  };
 }
 
 export function validateFeatureSprintWorktreeCleanupRequest(

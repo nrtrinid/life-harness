@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   abandonFeatureSprintExecutionAttempt,
   attachFeatureSprintExecutionAttemptResponse,
+  attachFeatureSprintExecutionAttemptWorkspaceBinding,
   buildAttemptBindingFromAttempt,
   claimFeatureSprintExecutionAttempt,
   getOpenFeatureSprintExecutionAttemptForAction,
@@ -105,6 +106,49 @@ describe("featureSprintExecutionAttempt", () => {
     expect(duplicate.existingAttempt?.attemptId).toBe(claimed.attempt.attemptId);
   });
 
+  it("attaches one immutable workspace binding and rejects conflicts or terminal rebinding", () => {
+    const claimed = claimFeatureSprintExecutionAttempt(createCleanBootstrapState(), baseClaimInput());
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+    const workspaceBinding = {
+      repoPath: "C:/repo",
+      worktreePath: "C:/tmp/life-harness-feature-worktrees/attempt-binding",
+      branchName: "life-harness/attempt-binding"
+    };
+    const first = attachFeatureSprintExecutionAttemptWorkspaceBinding(claimed.state, {
+      attemptId: claimed.attempt.attemptId,
+      expectedBinding: buildAttemptBindingFromAttempt(claimed.attempt),
+      workspaceBinding
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const repeated = attachFeatureSprintExecutionAttemptWorkspaceBinding(first.state, {
+      attemptId: claimed.attempt.attemptId,
+      expectedBinding: buildAttemptBindingFromAttempt(first.attempt),
+      workspaceBinding
+    });
+    expect(repeated.ok).toBe(true);
+    const conflict = attachFeatureSprintExecutionAttemptWorkspaceBinding(first.state, {
+      attemptId: claimed.attempt.attemptId,
+      expectedBinding: buildAttemptBindingFromAttempt(first.attempt),
+      workspaceBinding: { ...workspaceBinding, branchName: "life-harness/other" }
+    });
+    expect(conflict.ok).toBe(false);
+    const failed = attachFeatureSprintExecutionAttemptResponse(
+      first.state,
+      claimed.attempt.attemptId,
+      { ...okResponse(), ok: false, error: "reservation failed" }
+    );
+    expect(failed.ok).toBe(true);
+    if (!failed.ok) return;
+    const terminal = attachFeatureSprintExecutionAttemptWorkspaceBinding(failed.state, {
+      attemptId: claimed.attempt.attemptId,
+      expectedBinding: buildAttemptBindingFromAttempt(first.attempt),
+      workspaceBinding
+    });
+    expect(terminal.ok).toBe(false);
+  });
+
   it("does not call runner when claim persistence fails", () => {
     const state = createCleanBootstrapState();
     const claimed = claimFeatureSprintExecutionAttempt(state, baseClaimInput());
@@ -144,11 +188,24 @@ describe("featureSprintExecutionAttempt", () => {
       return;
     }
     state = launching.state;
+    const workspaceBinding = {
+      repoPath: "C:/repo",
+      worktreePath: "C:/tmp/life-harness-feature-worktrees/attempt-1",
+      branchName: "life-harness/attempt-1"
+    };
+    const bound = attachFeatureSprintExecutionAttemptWorkspaceBinding(state, {
+      attemptId: claimed.attempt.attemptId,
+      expectedBinding: buildAttemptBindingFromAttempt(launching.attempt),
+      workspaceBinding
+    });
+    expect(bound.ok).toBe(true);
+    if (!bound.ok) return;
+    state = bound.state;
 
     const attached = attachFeatureSprintExecutionAttemptResponse(
       state,
       claimed.attempt.attemptId,
-      okResponse()
+      { ...okResponse(), workspaceBinding, worktreePath: workspaceBinding.worktreePath, branchName: workspaceBinding.branchName }
     );
     expect(attached.ok).toBe(true);
     if (!attached.ok) {

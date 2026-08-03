@@ -2,6 +2,7 @@ import {
   capGitMetadataFields,
   FEATURE_SPRINT_RUNNER_DEFAULT_BASE_URL,
   FEATURE_SPRINT_RUNNER_HEALTH_TIMEOUT_MS,
+  normalizeFeatureSprintWorkspaceBinding,
   parseFeatureSprintRunnerExecutionContext,
   type FeatureSprintRunnerExecutionContext,
   type FeatureSprintRunnerProfile,
@@ -12,7 +13,10 @@ import {
   isFeatureSprintWorktreeCleanupStatus,
   type FeatureSprintRunnerRequest,
   type FeatureSprintRunnerResponse,
+  type FeatureSprintWorkspaceReservationRequest,
+  type FeatureSprintWorkspaceReservationResponse,
   validateFeatureSprintRunnerRequest,
+  validateFeatureSprintWorkspaceReservationRequest,
   validateFeatureSprintWorktreeCleanupRequest
 } from "./featureSprintRunner";
 import {
@@ -165,6 +169,7 @@ function mapStructuredRunnerResponse(
     stdoutPath: typeof body.stdoutPath === "string" ? body.stdoutPath : undefined,
     worktreePath: typeof body.worktreePath === "string" ? body.worktreePath : undefined,
     branchName: typeof body.branchName === "string" ? body.branchName : undefined,
+    workspaceBinding: normalizeFeatureSprintWorkspaceBinding(body.workspaceBinding),
     gitStatus: typeof body.gitStatus === "string" ? body.gitStatus : undefined,
     diffStat: typeof body.diffStat === "string" ? body.diffStat : undefined,
     changedFiles,
@@ -275,6 +280,44 @@ export async function checkFeatureSprintRunnerHealth(
     };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export async function reserveFeatureSprintWorkspace(
+  request: FeatureSprintWorkspaceReservationRequest,
+  options: { baseUrl?: string } = {}
+): Promise<FeatureSprintWorkspaceReservationResponse> {
+  const validated = validateFeatureSprintWorkspaceReservationRequest(request);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+  try {
+    const response = await fetch(`${resolveBaseUrl(options.baseUrl)}/feature-sprint/reserve-worktree`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders()
+      },
+      body: JSON.stringify(validated.request)
+    });
+    const body = await response.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return { ok: false, error: "Runner returned an invalid workspace reservation response." };
+    }
+    const record = body as Record<string, unknown>;
+    const workspaceBinding = normalizeFeatureSprintWorkspaceBinding(record.workspaceBinding);
+    if (response.ok && record.ok === true && workspaceBinding) {
+      return { ok: true, workspaceBinding };
+    }
+    return {
+      ok: false,
+      error:
+        typeof record.error === "string"
+          ? record.error
+          : "Runner could not reserve an implementation workspace."
+    };
+  } catch {
+    return { ok: false, error: FEATURE_SPRINT_RUNNER_UNREACHABLE_MESSAGE };
   }
 }
 
@@ -417,7 +460,8 @@ export async function getFeatureSprintAttemptStatus(
       result: record.result,
       error: record.error,
       identityConflict: record.identityConflict,
-      providerSpawned: record.providerSpawned
+      providerSpawned: record.providerSpawned,
+      workspaceBinding: normalizeFeatureSprintWorkspaceBinding(record.workspaceBinding)
     };
   } catch {
     return {
