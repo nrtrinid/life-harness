@@ -31,9 +31,11 @@ DEFAULT_CODING_LLAMA_MODEL = "local-qwen-coding"
 DEFAULT_CODING_LLAMA_TIMEOUT_SECONDS = 180.0
 DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+DEFAULT_CODING_MAX_TOOL_TURNS = 4
 MAX_CODING_LLAMA_TIMEOUT_SECONDS = 600.0
 MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 60.0
 MAX_CODING_LLAMA_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CODING_TOOL_TURNS = 12
 
 
 
@@ -216,6 +218,8 @@ class Settings:
     )
     coding_llama_max_response_bytes: int = DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES
     coding_llama_api_key: str | None = field(default=None, repr=False)
+    coding_llama_tools_enabled: bool = False
+    coding_max_tool_turns: int = DEFAULT_CODING_MAX_TOOL_TURNS
 
     @classmethod
 
@@ -389,6 +393,16 @@ class Settings:
             ),
 
             coding_llama_api_key=os.getenv("SCOUT_CODING_LLAMA_API_KEY") or None,
+
+            coding_llama_tools_enabled=_env_flag(
+                "SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA", False
+            ),
+
+            coding_max_tool_turns=_positive_int_env(
+                "SCOUT_CODING_MAX_TOOL_TURNS",
+                DEFAULT_CODING_MAX_TOOL_TURNS,
+                MAX_CODING_TOOL_TURNS,
+            ),
 
         )
 

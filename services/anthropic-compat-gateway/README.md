@@ -74,6 +74,7 @@ All settings use the `ACGW_*` prefix.
 | `ACGW_LOCAL_CODING_CONNECT_TIMEOUT_SECONDS` | `5` | Connect timeout |
 | `ACGW_LOCAL_CODING_MAX_RESPONSE_BYTES` | `1048576` | Max upstream response body size |
 | `ACGW_LOCAL_CODING_MODEL_ALIAS` | `local-qwen-coding` | Canonical coding alias (plus fixed `acgw-local-coding`) |
+| `ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS` | `0` | Enables buffered Anthropic SSE for the allowlisted local coding tool path; ai-gateway must also enable its own tool gate |
 
 Empty `ACGW_AUTH_TOKEN` without `ACGW_ALLOW_NO_AUTH=1` is invalid: the process refuses to start.
 
@@ -98,13 +99,13 @@ $env:ACGW_AUTH_TOKEN="acgw-local-dev"
 
 **Model aliases:** configured `ACGW_LOCAL_AI_GATEWAY_MODEL_ALIAS` (default `local-qwen`) and hardcoded `acgw-local-qwen` (same upstream path). Echo `request.model` on the response.
 
-**Translation:**
-
-| Anthropic | Raw Lab |
-|-----------|---------|
-| `system` (str or text parts) | **Prompt translation** only: prepended into final user `message` as `System:\n...\n\n{user}` — not a native system role and not a separate Raw Lab field |
-| `messages[:-1]` | `recent_turns` (role + flattened plain text) |
-| last user message | `message` |
+**Translation:** Anthropic `system` + ordered structured `messages` map to the
+coding contract, never Raw Lab. Generation fields are forwarded for ai-gateway
+policy mapping. Non-empty `stop_sequences` and non-`auto` tool choice are
+rejected. Streamed tools require `ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS=1`
+and the exact `Read`/`Edit` allowlist; the upstream model turn is buffered and
+encoded as Anthropic SSE. Text-only streaming continues through
+`/ai/coding/chat/stream` incrementally.
 | — | `thread_state={}`, `companion_self_memories=[]`, `reasoning_depth="fast"` |
 
 **Generation / transport fields** (accepted for Anthropic protocol compatibility; **never** forwarded to Raw Lab; do **not** claim they influence Raw Lab generation):
@@ -132,16 +133,16 @@ $env:ACGW_AUTH_TOKEN="acgw-local-dev"
 
 **Security:** base URL must be loopback `http://127.0.0.1` or `http://localhost` only. IPv6 `::1`, LAN/public hosts, https, and URL userinfo are rejected at startup.
 
-## Local Coding provider (Coding Slice A/B)
+## Local Coding provider
 
 Dedicated bridge from Anthropic `POST /v1/messages` to local
 ai-gateway `POST /ai/coding/chat` (non-stream) and `POST /ai/coding/chat/stream`
 (true incremental text SSE). **Does not call Raw Lab.**
 
-**Coding Slice C1 (tools):** Non-streaming structured tools via deterministic fake
-upstream only when ai-gateway runs `SCOUT_PROVIDER=mock`. Production OpenVINO
-coding rejects tool-enabled requests. Tool streaming is deferred to Slice C3.
-Neither gateway executes tools — the client supplies `tool_result` and owns execution.
+**Local tools:** C1 mock tools remain available for deterministic tests. The real
+llama-server path can expose native `Read` and `Edit` only when both gateway
+gates are enabled. Claude Code receives buffered Anthropic SSE for tool turns;
+neither gateway executes tools. The client supplies `tool_result` and owns execution.
 
 **Validation ownership:** ACGW validates Anthropic wire shape (messages, tool blocks,
 tool_choice) and rejects obviously invalid requests before upstream calls.
@@ -156,6 +157,7 @@ before generation; C1 does not claim full JSON Schema support.
 ```powershell
 $env:ACGW_PROVIDER="local_coding"
 $env:ACGW_ENABLE_LOCAL_CODING="1"
+$env:ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS="1"
 $env:ACGW_LOCAL_CODING_BASE_URL="http://127.0.0.1:8111"
 $env:ACGW_AUTH_TOKEN="acgw-local-dev"
 ```
@@ -172,19 +174,19 @@ Rejects tools, non-default `tool_choice`, tool blocks, and non-empty
 mock fake backend is active (Slice C1). Streaming with tools is rejected.
 Streaming is supported for text via `/ai/coding/chat/stream` (Coding Slice B).
 
-**Streaming** via `LocalCodingProvider` maps Anthropic SSE onto ai-gateway
-`POST /ai/coding/chat/stream`. Pipeline busy behavior (ai-gateway): while a
-generation worker holds the shared OpenVINO backend, a second coding/companion
-call is **rejected immediately** with a temporary busy / provider-unavailable
-error (not “model missing”). Ownership releases only after the worker exits;
-health stays responsive.
+**Streaming:** text-only requests map incrementally onto ai-gateway
+`POST /ai/coding/chat/stream`. Tool-bearing requests use one completed
+`POST /ai/coding/chat` result and then emit protocol-compatible buffered SSE.
+Upstream failures occur before the first client event and remain typed HTTP errors;
+no model generation remains active while buffered events are emitted.
 
-### Later notes
 
-- Coding Slice C1: structured tool contract + fake non-stream tool loop (mock upstream)
-- Coding Slice C2: native OpenVINO/Qwen tools (requires model metadata + A770 evidence)
-- Coding Slice C3: streaming tool calls
-- Raw Lab remains diagnostics-only; keep Raw Lab endpoint ownership explicit
+### Current boundaries
+
+- C1 typed schemas, transcript state, and deterministic mock tools remain intact
+- Live llama-server tools are native, default-off, and restricted to `Read`/`Edit`
+- Tool client streaming is buffered; text streaming remains genuinely incremental
+- Raw Lab remains diagnostics-only; no fallback enters it
 
 ## Local startup
 
@@ -319,11 +321,11 @@ npx @anthropic-ai/claude-code -p --bare --model acgw-mock-coding --allowedTools 
 
 Note: `--model acgw-mock-coding` with `--tools ""` returns HTTP 400 from this gateway (`No tools were supplied`) because the coding scenario requires tools — use `--allowedTools Read` or the text model for smokes.
 
-## A770 text-only Claude Code gate (next hardware task)
+## Legacy A770 OpenVINO text-only smoke
 
-**Scope:** text-only path on Intel Arc A770 using existing OpenVINO `Qwen3-8B-int4-ov` via the coding lane. Do **not** advertise tools on this first hardware smoke (Claude Code forces `stream: true` when tools are present; streamed real tools remain a later C3 slice).
-
-**Success criteria:** Claude Code receives a coherent local answer with no cloud Anthropic traffic; both `/health` endpoints report ready OpenVINO / `local_coding`; stream (if used) ends with a normal completion rather than a cancelled terminal state.
+**Scope:** retained as a separate OpenVINO text diagnostic. The live tool path
+documented above uses the external loopback llama-server backend and both
+default-off tool gates.
 
 ### Terminal A — ai-gateway (OpenVINO)
 

@@ -1,4 +1,4 @@
-"""Text-only coding provider for an externally managed loopback llama-server."""
+"""Coding provider for an externally managed loopback llama-server."""
 
 from __future__ import annotations
 
@@ -23,12 +23,16 @@ from app.coding_chat import (
 from app.coding_models import (
     CodingChatRequest,
     CodingChatResponse,
+    CodingMessage,
     CodingTextBlock,
     CodingUsage,
 )
+from app.coding_semantic import CodingToolUseResult, finalize_semantic_result
 from app.coding_stream import _sse
+from app.coding_tools_schema import validate_input_against_schema
 from app.config import Settings
 from app.models import CodingBackendHealth
+from app.prompt_loader import build_coding_system_prompt
 from app.providers.base import (
     ProviderInputError,
     ProviderNotReadyError,
@@ -39,6 +43,18 @@ logger = logging.getLogger(__name__)
 
 LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
+)
+LIVE_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
+LLAMA_SERVER_TOOL_STREAM_NOT_SUPPORTED = (
+    "llama-server coding tools use buffered non-streaming generation"
+)
+FINAL_ANSWER_DIRECTIVE = (
+    "The local coding tool-turn budget is exhausted. Answer now using the "
+    "available tool results. Do not request another tool."
+)
+SINGLE_TOOL_CALL_DIRECTIVE = (
+    "When using a tool, return exactly one tool call and no assistant text in that "
+    "response. Never combine prose with a tool call."
 )
 _SSE_BOUNDARY_RE = re.compile(r"\r?\n\r?\n")
 CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES = 4096
@@ -232,7 +248,204 @@ def _stop_reason(value: Any) -> str:
     raise ProviderParseError("llama-server returned an unsupported completion reason")
 
 
-def _parse_non_stream(body: bytes, request: CodingChatRequest) -> CodingChatResponse:
+def _completed_tool_rounds(messages: list[CodingMessage]) -> int:
+    rounds = 0
+    for message in messages:
+        if message.role != "assistant" or isinstance(message.content, str):
+            continue
+        rounds += sum(block.type == "tool_use" for block in message.content)
+    return rounds
+
+
+def _prior_tool_ids(messages: list[CodingMessage]) -> set[str]:
+    ids: set[str] = set()
+    for message in messages:
+        if message.role != "assistant" or isinstance(message.content, str):
+            continue
+        for block in message.content:
+            if block.type == "tool_use":
+                ids.add(block.id)
+    return ids
+
+
+def _tool_result_text(content: Any, *, is_error: bool | None) -> str:
+    if isinstance(content, str):
+        text = content
+    else:
+        try:
+            text = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise ProviderInputError("tool_result content is not JSON-serializable") from exc
+    if is_error:
+        return f"Tool error:\n{text}"
+    return text
+
+
+def _tool_aware_messages(
+    request: CodingChatRequest, *, system: str
+) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    for message in request.messages:
+        if isinstance(message.content, str):
+            messages.append({"role": message.role, "content": message.content})
+            continue
+
+        if message.role == "assistant":
+            text_parts: list[str] = []
+            tool_calls: list[dict[str, Any]] = []
+            for block in message.content:
+                if block.type == "text":
+                    text_parts.append(block.text)
+                elif block.type == "tool_use":
+                    tool_calls.append(
+                        {
+                            "id": block.id,
+                            "type": "function",
+                            "function": {
+                                "name": block.name,
+                                "arguments": json.dumps(
+                                    block.input,
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                ),
+                            },
+                        }
+                    )
+            turn: dict[str, Any] = {
+                "role": "assistant",
+                "content": "".join(text_parts),
+            }
+            if tool_calls:
+                turn["tool_calls"] = tool_calls
+            messages.append(turn)
+            continue
+
+        text_parts = []
+        tool_results: list[dict[str, Any]] = []
+        for block in message.content:
+            if block.type == "text":
+                text_parts.append(block.text)
+            elif block.type == "tool_result":
+                tool_results.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": block.tool_use_id,
+                        "content": _tool_result_text(
+                            block.content, is_error=block.is_error
+                        ),
+                    }
+                )
+        messages.extend(tool_results)
+        if text_parts:
+            messages.append({"role": "user", "content": "".join(text_parts)})
+    return messages
+
+
+def _tool_schemas(request: CodingChatRequest) -> dict[str, dict[str, Any]]:
+    return {
+        tool.name: tool.input_schema or {"type": "object"}
+        for tool in (request.tools or [])
+    }
+
+
+def _validate_tool_history(
+    messages: list[CodingMessage], schemas: dict[str, dict[str, Any]]
+) -> None:
+    for message in messages:
+        if message.role != "assistant" or isinstance(message.content, str):
+            continue
+        for block in message.content:
+            if block.type != "tool_use":
+                continue
+            if block.name not in schemas or block.name not in LIVE_TOOL_ALLOWLIST:
+                raise ProviderInputError(
+                    f"coding transcript contains unknown tool name: {block.name!r}"
+                )
+            validate_input_against_schema(
+                block.input,
+                schemas[block.name],
+                tool_name=block.name,
+            )
+
+
+def _parse_tool_call(
+    *,
+    raw_calls: list[Any],
+    content: Any,
+    finish_reason: Any,
+    request: CodingChatRequest,
+    settings: Settings,
+    usage: CodingUsage,
+) -> CodingChatResponse:
+    if finish_reason != "tool_calls":
+        raise ProviderParseError(
+            "llama-server tool call has an unsupported completion reason"
+        )
+    if len(raw_calls) != 1:
+        raise ProviderParseError(
+            "llama-server must return exactly one coding tool call"
+        )
+    if content is not None and (
+        not isinstance(content, str) or bool(content.strip())
+    ):
+        raise ProviderParseError(
+            "llama-server returned text alongside a coding tool call"
+        )
+    if _completed_tool_rounds(request.messages) >= settings.coding_max_tool_turns:
+        raise ProviderParseError(
+            "llama-server requested a tool after the tool-turn budget was exhausted"
+        )
+
+    call = raw_calls[0]
+    if not isinstance(call, dict) or call.get("type") != "function":
+        raise ProviderParseError("llama-server returned a malformed coding tool call")
+    tool_id = call.get("id")
+    function = call.get("function")
+    if not isinstance(tool_id, str) or not tool_id.strip():
+        raise ProviderParseError("llama-server coding tool call is missing an id")
+    if tool_id in _prior_tool_ids(request.messages):
+        raise ProviderParseError("llama-server reused a coding tool call id")
+    if not isinstance(function, dict):
+        raise ProviderParseError("llama-server coding tool function is malformed")
+    name = function.get("name")
+    raw_arguments = function.get("arguments")
+    schemas = _tool_schemas(request)
+    if not isinstance(name, str) or name not in schemas or name not in LIVE_TOOL_ALLOWLIST:
+        raise ProviderParseError("llama-server emitted an unknown coding tool")
+    if not isinstance(raw_arguments, str):
+        raise ProviderParseError("llama-server coding tool arguments must be JSON text")
+    try:
+        arguments = json.loads(raw_arguments)
+    except json.JSONDecodeError as exc:
+        raise ProviderParseError(
+            "llama-server returned malformed coding tool arguments"
+        ) from exc
+    if not isinstance(arguments, dict):
+        raise ProviderParseError(
+            "llama-server coding tool arguments must decode to an object"
+        )
+
+    try:
+        result = finalize_semantic_result(
+            response_id=_new_response_id(),
+            model_alias=request.model_alias,
+            result=CodingToolUseResult(
+                tool_id=tool_id,
+                name=name,
+                input=arguments,
+            ),
+            tool_schemas=schemas,
+        )
+    except ProviderInputError as exc:
+        raise ProviderParseError(
+            "llama-server emitted invalid coding tool arguments"
+        ) from exc
+    return result.model_copy(update={"usage": usage})
+
+
+def _parse_non_stream(
+    body: bytes, request: CodingChatRequest, settings: Settings
+) -> CodingChatResponse:
     try:
         parsed = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -242,12 +455,29 @@ def _parse_non_stream(body: bytes, request: CodingChatRequest) -> CodingChatResp
     choices = parsed.get("choices")
     if not isinstance(choices, list) or not choices:
         raise ProviderParseError("llama-server coding response has no choices")
+    if len(choices) != 1:
+        raise ProviderParseError("llama-server coding response has multiple choices")
     first = choices[0]
     if not isinstance(first, dict):
         raise ProviderParseError("llama-server coding choice is malformed")
     message = first.get("message")
     if not isinstance(message, dict):
         raise ProviderParseError("llama-server coding message is missing")
+    usage = _parse_usage(parsed.get("usage"))
+    raw_calls = message.get("tool_calls")
+    if raw_calls is not None and not isinstance(raw_calls, list):
+        raise ProviderParseError("llama-server coding tool_calls is malformed")
+    if raw_calls:
+        return _parse_tool_call(
+            raw_calls=raw_calls,
+            content=message.get("content"),
+            finish_reason=first.get("finish_reason"),
+            request=request,
+            settings=settings,
+            usage=usage,
+        )
+    if first.get("finish_reason") == "tool_calls":
+        raise ProviderParseError("llama-server returned tool_calls without a tool call")
     content = message.get("content")
     if not isinstance(content, str):
         raise ProviderParseError("llama-server coding text content is missing")
@@ -258,7 +488,7 @@ def _parse_non_stream(body: bytes, request: CodingChatRequest) -> CodingChatResp
         model_alias=request.model_alias,
         content=[CodingTextBlock(text=content)],
         stop_reason=_stop_reason(first.get("finish_reason")),
-        usage=_parse_usage(parsed.get("usage")),
+        usage=usage,
     )
 
 
@@ -298,21 +528,71 @@ def _sse_data_frames(chunks: Iterable[bytes], *, max_bytes: int) -> Iterator[str
         raise ProviderParseError("llama-server coding stream ended mid-frame")
 
 
-def _payload(request: CodingChatRequest, settings: Settings, *, stream: bool) -> dict[str, Any]:
+def _payload(
+    request: CodingChatRequest, settings: Settings, *, stream: bool
+) -> dict[str, Any]:
     validate_coding_request(request)
-    if _tools_requested(request):
-        raise ProviderInputError(LLAMA_SERVER_TOOLS_NOT_SUPPORTED)
-    system, history, latest = build_coding_history(request)
     generation = resolve_coding_generation(
         request,
         settings=settings,
         config_supports_top_p=True,
     )
-    messages = [{"role": "system", "content": system}]
-    messages.extend(
-        {"role": turn.role.value, "content": turn.content} for turn in history
-    )
-    messages.append({"role": "user", "content": latest})
+    tools_requested = _tools_requested(request)
+    tool_specs: list[dict[str, Any]] = []
+
+    if tools_requested:
+        if not settings.coding_llama_tools_enabled:
+            raise ProviderInputError(LLAMA_SERVER_TOOLS_NOT_SUPPORTED)
+        if stream:
+            raise ProviderInputError(LLAMA_SERVER_TOOL_STREAM_NOT_SUPPORTED)
+        if not request.tools:
+            raise ProviderInputError(
+                "llama-server coding tool continuation requires tool definitions"
+            )
+        if request.tool_choice is not None and request.tool_choice.type != "auto":
+            raise ProviderInputError(
+                "llama-server coding tools support only tool_choice=auto"
+            )
+        rejected = sorted(
+            {tool.name for tool in request.tools if tool.name not in LIVE_TOOL_ALLOWLIST}
+        )
+        if rejected:
+            raise ProviderInputError(
+                f"llama-server coding tools outside the allowlist: {rejected}"
+            )
+        schemas = _tool_schemas(request)
+        _validate_tool_history(request.messages, schemas)
+        rounds = _completed_tool_rounds(request.messages)
+        if rounds > settings.coding_max_tool_turns:
+            raise ProviderInputError(
+                "coding transcript exceeds the configured tool-turn budget"
+            )
+        caller_system = (request.system or "").strip()
+        system = caller_system or build_coding_system_prompt()
+        if rounds == settings.coding_max_tool_turns:
+            system = f"{system}\n\n{FINAL_ANSWER_DIRECTIVE}"
+        else:
+            system = f"{system}\n\n{SINGLE_TOOL_CALL_DIRECTIVE}"
+            tool_specs = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description or "",
+                        "parameters": tool.input_schema or {"type": "object"},
+                    },
+                }
+                for tool in request.tools
+            ]
+        messages = _tool_aware_messages(request, system=system)
+    else:
+        system, history, latest = build_coding_history(request)
+        messages = [{"role": "system", "content": system}]
+        messages.extend(
+            {"role": turn.role.value, "content": turn.content} for turn in history
+        )
+        messages.append({"role": "user", "content": latest})
+
     payload: dict[str, Any] = {
         "model": settings.coding_llama_model,
         "messages": messages,
@@ -322,6 +602,9 @@ def _payload(request: CodingChatRequest, settings: Settings, *, stream: bool) ->
     }
     if "top_p" in generation:
         payload["top_p"] = generation["top_p"]
+    if tool_specs:
+        payload["tools"] = tool_specs
+        payload["tool_choice"] = "auto"
     if stream:
         payload["stream_options"] = {"include_usage": True}
     return payload
@@ -458,7 +741,7 @@ class LlamaServerCodingProvider:
                             self._settings.coding_llama_max_response_bytes,
                             deadline,
                         )
-            result = _parse_non_stream(body, request)
+            result = _parse_non_stream(body, request, self._settings)
         except _ResponseTooLargeError as exc:
             raise ProviderParseError("llama-server coding response exceeded size limit") from exc
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

@@ -389,11 +389,11 @@ Port `8132` is reserved for the external coding llama-server. The repository alr
 
 **Streaming capability:** feature-detected (`TextStreamer`, `StreamingStatus`, `streamer=` support). Missing or unconfirmable streaming APIs fail the stream route clearly; non-streaming coding and companion remain available.
 
-**Structured tools (Slice C1):** Typed tool definitions and content blocks on `/ai/coding/chat`. Deterministic fake tool responses when `SCOUT_PROVIDER=mock` only — see `app/coding_fake_backend.py`. Test-only scenario markers (`__CODING_TOOL_CALL__`, etc.) are interpreted exclusively by the mock fake backend; OpenVINO never reads them. The OpenVINO production path rejects tool-enabled requests until Slice C2. Tool streaming is deferred to Slice C3. Neither gateway executes tools.
+**Structured tools:** The C1 typed contract, schema limits, transcript validation, and deterministic mock behavior remain unchanged. The OpenVINO production path still rejects tools. With `SCOUT_CODING_BACKEND=llama_server`, live native tool calls are available only when the backend-specific gate is enabled; neither gateway executes tools.
 
 **JSON Schema subset (C1 tool `input_schema`):** object root with `type`, `properties`, `required`, `items`, `enum`, `additionalProperties` (boolean or nested object schema). Types: `string`, `number`, `integer`, `boolean`, `object`, `array`, `null`. Rejected: `anyOf`, `oneOf`, `allOf`, and schemas exceeding size/nesting limits. Argument validation uses a bounded draft-7 subset implementation in `app/coding_tools_schema.py` — not full JSON Schema compliance and not a claim that Qwen chat templates accept every C1-valid schema. Schemas, arguments, and tool results are not logged.
 
-When `SCOUT_CODING_BACKEND=llama_server`, every tool-bearing request is rejected before external inference. No `tools` or tool transcript blocks are sent upstream, and no tool-call parsing or execution is provided. Inherited mock tool behavior and the existing OpenVINO rejection remain unchanged.
+When `SCOUT_CODING_BACKEND=llama_server`, tool requests remain default-off. `SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA=1` permits only `Read` and `Edit`, only `tool_choice=auto`, exactly one native call per assistant turn, and at most `SCOUT_CODING_MAX_TOOL_TURNS` continuation turns (default 4, maximum 12). Native IDs are preserved across `tool_use`/`tool_result`; malformed, unknown, parallel, stale, oversized, or schema-invalid calls fail closed. Tool generations are buffered; ordinary text streaming remains incremental.
 
 ## Model slot catalog (`models.yaml`)
 
@@ -454,6 +454,8 @@ Requirements: gateway and llama-server must already be running; model files are 
 | `SCOUT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS` | `5` | Bounded connection budget (maximum 60 seconds and no greater than total timeout) |
 | `SCOUT_CODING_LLAMA_MAX_RESPONSE_BYTES` | `2097152` | Maximum non-stream or streamed upstream response bytes (maximum 16 MiB) |
 | `SCOUT_CODING_LLAMA_API_KEY` | *(unset)* | Optional Bearer token; omitted from health and logs |
+| `SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA` | `0` | Backend-specific live native tool gate; permits only the bounded `Read`/`Edit` contract |
+| `SCOUT_CODING_MAX_TOOL_TURNS` | `4` | Tool continuation budget; validated range 1-12 |
 | `SCOUT_HOST` | `127.0.0.1` | Bind host (localhost only) |
 | `SCOUT_PORT` | `8111` | Bind port |
 | `SCOUT_MODEL_PATH` | `models/qwen3-8b-int4-ov` | Local OpenVINO model directory (overrides `companion_fast` path in registry) |

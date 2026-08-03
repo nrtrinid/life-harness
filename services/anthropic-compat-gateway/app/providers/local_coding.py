@@ -12,7 +12,9 @@ from typing import Any, Iterator
 from app.config import Settings
 from app.models import MessagesRequest, MessagesResponse, Usage
 from app.providers.base import MockPlan, MidStreamProviderError, PreStreamProviderError
+from app.translate.coding_stream_tools import encode_coding_response
 from app.translate.coding_tools import (
+    _messages_have_tool_blocks,
     anthropic_content_from_upstream,
     translate_messages_to_coding,
 )
@@ -28,6 +30,12 @@ from app.upstream.errors import (
 )
 
 HARDCODED_MODEL_ALIAS = "acgw-local-coding"
+
+STREAM_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
+STREAM_TOOLS_DISABLED_MESSAGE = (
+    "local_coding tool streaming is deferred to Coding Slice C3; "
+    "use non-streaming requests for tools"
+)
 
 
 def _new_message_id() -> str:
@@ -73,6 +81,27 @@ class LocalCodingProvider:
         )
         self._configured_alias = configured
         self._allowed_models = frozenset({configured, HARDCODED_MODEL_ALIAS})
+        self._stream_tools_enabled = bool(
+            getattr(settings, "enable_local_coding_stream_tools", False)
+        )
+
+    def _stream_tool_eligibility(
+        self, request: MessagesRequest
+    ) -> tuple[bool, str]:
+        if not self._stream_tools_enabled:
+            return False, STREAM_TOOLS_DISABLED_MESSAGE
+        tools = request.tools or []
+        if not tools:
+            return False, "local_coding streamed tools require a non-empty tools list"
+        rejected = sorted(
+            {tool.name for tool in tools if tool.name not in STREAM_TOOL_ALLOWLIST}
+        )
+        if rejected:
+            return False, (
+                "local_coding streamed tools outside the allowlist "
+                f"{sorted(STREAM_TOOL_ALLOWLIST)}: {rejected}"
+            )
+        return True, "ok"
 
     def _validate_model(self, model: str) -> None:
         if model not in self._allowed_models:
@@ -107,13 +136,16 @@ class LocalCodingProvider:
                 status_code=400,
             )
 
-        if request.stream and request.tools:
-            raise PreStreamProviderError(
-                "local_coding tool streaming is deferred to Coding Slice C3; "
-                "use non-streaming requests for tools",
-                error_type="invalid_request_error",
-                status_code=400,
-            )
+        if request.stream and (
+            request.tools or _messages_have_tool_blocks(request)
+        ):
+            eligible, reason = self._stream_tool_eligibility(request)
+            if not eligible:
+                raise PreStreamProviderError(
+                    reason,
+                    error_type="invalid_request_error",
+                    status_code=400,
+                )
 
         # Validate translation (tool_choice, structured content) early.
         translate_messages_to_coding(request)
@@ -172,6 +204,22 @@ class LocalCodingProvider:
         self, request: MessagesRequest, *, scenario: str
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         self.plan(request, scenario=scenario)
+        if request.stream and (
+            request.tools or _messages_have_tool_blocks(request)
+        ):
+            buffered = request.model_copy(update={"stream": False})
+            completed = self.complete(buffered, scenario=scenario)
+            blocks = completed.content
+            yield from encode_coding_response(
+                message_id=completed.id,
+                model=completed.model,
+                content_blocks=blocks,
+                stop_reason=completed.stop_reason or "end_turn",
+                input_tokens=completed.usage.input_tokens,
+                output_tokens=completed.usage.output_tokens,
+            )
+            return
+
         body = translate_messages_to_coding(request)
         body = body.model_copy(update={"stream": True})
         message_id = _new_message_id()
