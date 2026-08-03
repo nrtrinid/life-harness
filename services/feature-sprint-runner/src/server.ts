@@ -7,6 +7,7 @@ import http from "node:http";
 import {
   FEATURE_SPRINT_RUNNER_DEFAULT_PORT,
   validateFeatureSprintRunnerRequest,
+  validateFeatureSprintWorkspaceReservationRequest,
   validateFeatureSprintWorktreeCleanupRequest,
   type FeatureSprintAttemptStatusResponse,
   type FeatureSprintRunnerResponse
@@ -22,6 +23,7 @@ import {
   resolveRunnerMode,
   runFeatureSprintPacketOnRunner
 } from "./runPacket";
+import { reserveFeatureSprintWorkspace } from "./runPacket";
 import { buildSetupDiagnostics } from "./setupDiagnostics";
 import {
   getFeatureSprintRunnerTestMetrics,
@@ -182,6 +184,23 @@ export function createServer() {
       const attemptId = decodeURIComponent(attemptMatch[1] ?? "");
       const status: FeatureSprintAttemptStatusResponse = await getAttemptStatusFromJournal(attemptId);
       sendJson(response, status.status === "unknown" ? 404 : status.identityConflict ? 409 : 200, status);
+      return;
+    }
+
+    if (request.method === "POST" && request.url === "/feature-sprint/reserve-worktree") {
+      try {
+        const parsed = await readJsonBody(request);
+        const validated = validateFeatureSprintWorkspaceReservationRequest(parsed);
+        if (!validated.ok) {
+          sendJson(response, 400, { error: validated.error } satisfies ErrorResponseBody);
+          return;
+        }
+        const reserved = await reserveFeatureSprintWorkspace(validated.request);
+        sendJson(response, reserved.ok ? 200 : 500, reserved);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Invalid request.";
+        sendJson(response, 400, { error: message } satisfies ErrorResponseBody);
+      }
       return;
     }
 

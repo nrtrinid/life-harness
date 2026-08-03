@@ -9,6 +9,8 @@ import {
   type FeatureSprintRunnerAgent,
   type FeatureSprintRunnerProfile,
   type FeatureSprintRunnerResponse,
+  type FeatureSprintWorkspaceBinding,
+  featureSprintWorkspaceBindingsEqual,
   type FeatureSprintWorktreeCleanupResponse
 } from "./featureSprintRunner";
 import { historyAttributionFromExecutionContext } from "./featureSprintMap";
@@ -37,6 +39,7 @@ export type FeatureSprintRunnerRunCreateInput = {
   taskId?: string;
   mapPhase?: HarnessFeatureSprintMapPhase;
   repoPath?: string;
+  workspaceBinding?: FeatureSprintWorkspaceBinding;
   commandPreview?: string;
   startedAt?: string;
 };
@@ -202,6 +205,9 @@ export function createFeatureSprintRunnerRun(
     taskId: cleanOptional(input.taskId),
     mapPhase: input.mapPhase,
     repoPath: cleanOptional(input.repoPath),
+    workspaceBinding: input.workspaceBinding,
+    worktreePath: input.workspaceBinding?.worktreePath,
+    branchName: input.workspaceBinding?.branchName,
     commandPreview: cleanOptional(input.commandPreview),
     startedAt,
     createdAt: now,
@@ -232,6 +238,22 @@ export function completeFeatureSprintRunnerRun(
   const status: HarnessFeatureSprintRunnerRunStatus = response.ok ? "succeeded" : "failed";
   const outputFields = response.ok ? buildStoredOutputFields(response.outputText) : {};
   const metadata = capGitMetadataFields(response);
+  if (
+    existing.workspaceBinding &&
+    !featureSprintWorkspaceBindingsEqual(
+      existing.workspaceBinding,
+      response.workspaceBinding ??
+        (response.worktreePath && response.branchName
+          ? {
+              repoPath: existing.workspaceBinding.repoPath,
+              worktreePath: response.worktreePath,
+              branchName: response.branchName
+            }
+          : undefined)
+    )
+  ) {
+    return { ok: false, error: "Runner response workspace identity conflicts with the history binding." };
+  }
   // Only overlay map attribution from a structured runner envelope echo.
   // Client-synthesized transport failures may carry request context for diagnostics,
   // but that must not be treated as runner-confirmed.
@@ -265,8 +287,9 @@ export function completeFeatureSprintRunnerRun(
     exitCode: response.exitCode,
     error: cleanOptional(response.error),
     ...outputFields,
-    worktreePath: cleanOptional(metadata.worktreePath),
-    branchName: cleanOptional(metadata.branchName),
+    workspaceBinding: existing.workspaceBinding,
+    worktreePath: existing.workspaceBinding?.worktreePath ?? cleanOptional(metadata.worktreePath),
+    branchName: existing.workspaceBinding?.branchName ?? cleanOptional(metadata.branchName),
     gitStatus: cleanOptional(metadata.gitStatus),
     diffStat: cleanOptional(metadata.diffStat),
     changedFiles: metadata.changedFiles,

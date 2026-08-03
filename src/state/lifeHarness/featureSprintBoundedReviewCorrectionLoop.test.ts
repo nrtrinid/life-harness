@@ -211,23 +211,41 @@ async function createReadyLoop(options: {
   ];
   const requests: FeatureSprintRunnerRequest[] = [];
   const runner = {
+    reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+      ok: true as const,
+      workspaceBinding: {
+        repoPath: request.repoPath,
+        worktreePath: "C:/tmp/life-harness-feature-worktrees/bounded-loop",
+        branchName: "life-harness/bounded-loop"
+      }
+    })),
     run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
       requests.push(request);
+      let response: FeatureSprintRunnerResponse;
       if (request.attemptBinding?.purpose === "correction") {
-        return (options.correctionFactory ?? correctionResponse)(request);
+        response = (options.correctionFactory ?? correctionResponse)(request);
+      } else if (isReviewProfile(request.profile)) {
+        response = reviewResponse(request, reviewScript);
+      } else {
+        response = implementationResponse(request);
       }
-      if (isReviewProfile(request.profile)) {
-        return reviewResponse(request, reviewScript);
-      }
-      return implementationResponse(request);
+      return request.workspaceBinding
+        ? { ...response, workspaceBinding: request.workspaceBinding, worktreePath: request.workspaceBinding.worktreePath, branchName: request.workspaceBinding.branchName }
+        : response;
     }),
     getAttemptStatus: vi.fn(
       options.getAttemptStatus ??
-        (async (attemptId: string): Promise<FeatureSprintAttemptStatusResponse> => ({
-          ok: true,
-          attemptId,
-          status: "running"
-        }))
+        (async (attemptId: string): Promise<FeatureSprintAttemptStatusResponse> => {
+          const attempt = memory
+            .getState()
+            .featureSprintExecutionAttempts?.find((item) => item.attemptId === attemptId);
+          return {
+            ok: true,
+            attemptId,
+            status: "running",
+            workspaceBinding: attempt?.workspaceBinding
+          };
+        })
     )
   };
   const orchestration = createFeatureSprintWorkerOrchestration({

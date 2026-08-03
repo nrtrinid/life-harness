@@ -45,7 +45,10 @@ function response(
           completedAt: "2026-07-30T15:00:30.000Z"
         }
       ],
-      executionContext: request.executionContext
+      executionContext: request.executionContext,
+      workspaceBinding: request.workspaceBinding,
+      worktreePath: request.workspaceBinding?.worktreePath,
+      branchName: request.workspaceBinding?.branchName
     };
   }
   const binding = request.attemptBinding!;
@@ -75,7 +78,10 @@ function response(
     terminationReason: "completed",
     failureClass: "none",
     resultUsability: "usable",
-    executionContext: request.executionContext
+    executionContext: request.executionContext,
+    workspaceBinding: request.workspaceBinding,
+    worktreePath: request.workspaceBinding?.worktreePath,
+    branchName: request.workspaceBinding?.branchName
   };
 }
 
@@ -103,7 +109,16 @@ describe("headless automatic review-verdict ingestion", () => {
     let implementationSpawns = 0;
     let reviewSpawns = 0;
     const runner = {
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/headless-review-verdict",
+          branchName: "life-harness/headless-review-verdict"
+        }
+      })),
       run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+        await Promise.resolve();
         if (isImplementationProfile(request.profile)) {
           implementationSpawns += 1;
         } else {

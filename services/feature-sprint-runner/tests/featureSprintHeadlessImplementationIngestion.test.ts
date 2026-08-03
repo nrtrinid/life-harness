@@ -42,7 +42,10 @@ function successfulImplementationResponse(
         completedAt: "2026-07-30T13:00:40.000Z"
       }
     ],
-    executionContext: request.executionContext
+    executionContext: request.executionContext,
+    workspaceBinding: request.workspaceBinding,
+    worktreePath: request.workspaceBinding?.worktreePath,
+    branchName: request.workspaceBinding?.branchName
   };
 }
 
@@ -69,13 +72,23 @@ describe("headless automatic implementation-proof ingestion", () => {
     expect((await session.load()).ok).toBe(true);
     const port = createFeatureSprintHeadlessOrchestrationStatePort(session);
     const runner = {
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/headless-proof",
+          branchName: "life-harness/headless-proof"
+        }
+      })),
       run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+        await Promise.resolve();
         expect(request.attemptId).toBe("attempt-headless-proof-1");
         expect(request.attemptBinding?.planId).toBe(seed.planId);
         expect(request.attemptBinding?.taskId).toBe(seed.taskId);
         expect(request.attemptBinding?.stepId).toBeTruthy();
         expect(request.attemptBinding?.phase).toBe("implement");
         expect(request.attemptBinding?.profile).toBe("codex_implementation");
+        expect(request.workspaceBinding).toBeDefined();
 
         const duringRun = createFeatureSprintHeadlessSession({ stateFilePath: stateFile });
         expect((await duringRun.load()).ok).toBe(true);

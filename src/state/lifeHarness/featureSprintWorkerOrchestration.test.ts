@@ -14,7 +14,8 @@ import * as featureSprintOrchestrator from "../../core/featureSprintOrchestrator
 import type { FeatureSprintOrchestrationStatePort } from "./featureSprintOrchestrationStatePort";
 import {
   createDurableLaunchMutex,
-  createFeatureSprintWorkerOrchestration
+  createFeatureSprintWorkerOrchestration as createWorkerOrchestration,
+  type FeatureSprintWorkerRunnerPort
 } from "./featureSprintWorkerOrchestration";
 
 type ScriptedFailure = {
@@ -111,10 +112,74 @@ function okResponse(
   };
 }
 
+type TestRunnerPort = Pick<FeatureSprintWorkerRunnerPort, "run" | "getAttemptStatus"> &
+  Partial<Pick<FeatureSprintWorkerRunnerPort, "reserveWorkspace">>;
+
+const testWorkspaceByAttempt = new Map<
+  string,
+  NonNullable<FeatureSprintRunnerRequest["workspaceBinding"]>
+>();
+
+/** Gives legacy mocks the same reserve-and-echo behavior as the HTTP adapter. */
+function createFeatureSprintWorkerOrchestration(
+  options: Omit<Parameters<typeof createWorkerOrchestration>[0], "runner"> & {
+    runner: TestRunnerPort;
+  }
+) {
+  const reserveWorkspace =
+    options.runner.reserveWorkspace ??
+    vi.fn(async (request) => ({
+      ok: true as const,
+      workspaceBinding: {
+        repoPath: request.repoPath.replace(/\\/g, "/"),
+        worktreePath: "C:/tmp/life-harness-feature-worktrees/test-worktree",
+        branchName: "life-harness/test-worktree"
+      }
+    }));
+  return createWorkerOrchestration({
+    ...options,
+    runner: {
+      reserveWorkspace,
+      run: async (request) => {
+        if (request.attemptId && request.workspaceBinding) {
+          testWorkspaceByAttempt.set(request.attemptId, request.workspaceBinding);
+        }
+        const response = await options.runner.run(request);
+        return request.workspaceBinding && request.profile.endsWith("_implementation")
+          ? {
+              ...response,
+              workspaceBinding: response.workspaceBinding ?? request.workspaceBinding,
+              worktreePath: response.worktreePath ?? request.workspaceBinding.worktreePath,
+              branchName: response.branchName ?? request.workspaceBinding.branchName
+            }
+          : response;
+      },
+      getAttemptStatus: async (attemptId) => {
+        const status = await options.runner.getAttemptStatus(attemptId);
+        const workspaceBinding = testWorkspaceByAttempt.get(attemptId);
+        if (!workspaceBinding) return status;
+        return {
+          ...status,
+          workspaceBinding: status.workspaceBinding ?? workspaceBinding,
+          result:
+            status.result && status.result.profile.endsWith("_implementation")
+              ? {
+                  ...status.result,
+                  workspaceBinding: status.result.workspaceBinding ?? workspaceBinding,
+                  worktreePath: status.result.worktreePath ?? workspaceBinding.worktreePath,
+                  branchName: status.result.branchName ?? workspaceBinding.branchName
+                }
+              : status.result
+        };
+      }
+    }
+  });
+}
+
 describe("createFeatureSprintWorkerOrchestration", () => {
   it.each([
     ["claimed", 2, "launching_persist_failed"],
-    ["launching", 3, "running_persist_failed"]
+    ["launching", 3, "workspace_binding_failed"]
   ] as const)(
     "resumes an exact pre-transport %s attempt after restart",
     async (expectedStatus, failAt, expectedCode) => {
@@ -178,7 +243,7 @@ describe("createFeatureSprintWorkerOrchestration", () => {
     }
   );
 
-  it("persists claim, history linkage, and running before runner POST", async () => {
+  it("persists binding and history before runner launch, then marks running", async () => {
     const seed = createDurableLaunchReadyDogfoodState({
       repoPath: "C:/tmp/life-harness-orch"
     });
@@ -191,7 +256,7 @@ describe("createFeatureSprintWorkerOrchestration", () => {
         calls.push("run");
         seenRequest = request;
         const attempt = getFeatureSprintExecutionAttempt(port.getRaw(), request.attemptId!);
-        expect(attempt?.status).toBe("running");
+        expect(attempt?.status).toBe("launching");
         expect(attempt?.historyRunId).toBeTruthy();
         expect(
           port.getRaw().featureSprintRunnerRuns.some((run) => run.id === attempt?.historyRunId)
@@ -383,9 +448,10 @@ describe("createFeatureSprintWorkerOrchestration", () => {
     ["claim stale", 1, "stale_disk_snapshot", "claim_persist_failed", 0, undefined],
     ["claim persist", 1, "persist_failed", "claim_persist_failed", 0, undefined],
     ["launching", 2, "persist_failed", "launching_persist_failed", 0, "claimed"],
-    ["running", 3, "stale_disk_snapshot", "running_persist_failed", 0, "launching"],
-    ["attachment", 4, "persist_failed", "response_attach_failed", 1, "running"],
-    ["completion", 5, "stale_disk_snapshot", "history_complete_failed", 1, "response_received"]
+    ["workspace binding", 3, "stale_disk_snapshot", "workspace_binding_failed", 0, "launching"],
+    ["running", 5, "stale_disk_snapshot", "running_persist_failed", 1, "launching"],
+    ["attachment", 6, "persist_failed", "response_attach_failed", 1, "running"],
+    ["completion", 7, "stale_disk_snapshot", "history_complete_failed", 1, "response_received"]
   ] as const)(
     "maps %s state-port failure to its exact stage and stops later work",
     async (_stage, at, portCode, expectedCode, expectedRunnerCalls, expectedStatus) => {
@@ -424,7 +490,7 @@ describe("createFeatureSprintWorkerOrchestration", () => {
       expect(runner.run).toHaveBeenCalledTimes(expectedRunnerCalls);
       const attempt = getFeatureSprintExecutionAttempt(port.getRaw(), "attempt-stage-failure");
       expect(attempt?.status).toBe(expectedStatus);
-      if (at <= 3) {
+      if (at <= 4) {
         expect(port.getRaw().featureSprintRunnerRuns).toHaveLength(0);
       }
     }
@@ -701,7 +767,7 @@ describe("createFeatureSprintWorkerOrchestration", () => {
       persisted.featureSprintRunnerRuns.length
     );
     expect(afterAttempt?.status).toBe("response_received");
-    expect(afterAttempt?.result).toEqual(resultEnvelope);
+    expect(afterAttempt?.result).toEqual(beforeAttempt?.result);
     expect(afterAttempt?.historyRunId).toBe(beforeAttempt?.historyRunId);
     expect(afterAttempt?.responseReceivedAt).toBe(beforeAttempt?.responseReceivedAt);
     expect(afterAttempt?.updatedAt).toBe(beforeAttempt?.updatedAt);

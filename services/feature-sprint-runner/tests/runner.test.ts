@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import http from "node:http";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,6 +11,7 @@ import { parseFeaturePromptCritiqueBlock, parseFeatureReviewVerdictBlock, parseF
 import type { FeatureSprintRunnerRequest, FeatureSprintRunnerResponse } from "../../../src/core/featureSprintRunner";
 import type { FeatureSprintWorktreeCleanupResponse } from "../../../src/core/featureSprintRunner";
 import { createServer } from "../src/server";
+import { reserveFeatureSprintWorkspace } from "../src/runPacket";
 import { resolveWorktreeRoot } from "../src/worktree";
 
 const baseRequest: FeatureSprintRunnerRequest = {
@@ -41,6 +42,14 @@ async function createTempGitRepo(): Promise<string> {
   await runGit(dir, ["add", "README.md"]);
   await runGit(dir, ["commit", "-m", "init"]);
   return dir;
+}
+
+async function reserveWorkspaceBinding(repoPath: string) {
+  const reserved = await reserveFeatureSprintWorkspace({ repoPath });
+  if (!reserved.ok) {
+    throw new Error(reserved.error);
+  }
+  return reserved.workspaceBinding;
 }
 
 function postRun(
@@ -235,6 +244,7 @@ describe("feature-sprint-runner", () => {
       promptMarkdown: "Implement this bounded slice.",
       cardId: "card-build-test",
       repoPath: tempRepoPath,
+      workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
       worktree: { enabled: true }
     });
 
@@ -248,7 +258,9 @@ describe("feature-sprint-runner", () => {
       throw new Error("Expected worktreePath in response.");
     }
 
-    expect(result.body.worktreePath).toContain(resolveWorktreeRoot());
+    expect(result.body.worktreePath.replace(/\\/g, "/")).toContain(
+      resolveWorktreeRoot().replace(/\\/g, "/")
+    );
     expect(result.body.branchName).toBeTruthy();
     expect(result.body.changedFiles?.length).toBeGreaterThan(0);
     expect(result.body.diffStat).toBeTruthy();
@@ -272,6 +284,7 @@ describe("feature-sprint-runner", () => {
       promptMarkdown: "Implement with verification.",
       cardId: "card-build-test",
       repoPath: tempRepoPath,
+      workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
       worktree: { enabled: true },
       runVerification: true,
       verificationCommands: [
@@ -302,6 +315,7 @@ describe("feature-sprint-runner", () => {
       profile: "codex_implementation",
       promptMarkdown: "Implement with unsafe verify.",
       repoPath: tempRepoPath,
+      workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
       worktree: { enabled: true },
       runVerification: true,
       verificationCommands: ["npm test | head"]
@@ -326,6 +340,7 @@ describe("feature-sprint-runner", () => {
         profile: "codex_implementation",
         promptMarkdown: "Implement with npm verification.",
         repoPath: tempRepoPath,
+        workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
         worktree: { enabled: true },
         runVerification: true,
         verificationCommands: ["npm --version"]
@@ -432,6 +447,22 @@ describe("feature-sprint-runner", () => {
     });
   });
 
+  it("rejects an implementation request without a durable workspace binding before side effects", async () => {
+    const result = await postRun(port, {
+      profile: "codex_implementation",
+      promptMarkdown: "Implement",
+      repoPath: tempRepoPath,
+      worktree: { enabled: true }
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.body).toMatchObject({
+      error: "codex_implementation requires workspaceBinding reserved before runner launch."
+    });
+    expect(resolveWorktreeRoot()).toBe(tempWorktreeRoot);
+    expect(existsSync(tempWorktreeRoot!)).toBe(true);
+    await expect(readdir(tempWorktreeRoot!)).resolves.toEqual([]);
+  });
+
   it("rejects invalid profile", async () => {
     const result = await postRun(port, {
       profile: "codex_builder",
@@ -468,6 +499,7 @@ describe("feature-sprint-runner", () => {
       promptMarkdown: "Implement this bounded slice.",
       cardId: "card-build-test",
       repoPath: tempRepoPath,
+      workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
       worktree: { enabled: true }
     });
 
@@ -551,6 +583,7 @@ describe("feature-sprint-runner", () => {
         profile: "codex_implementation",
         promptMarkdown: "Implement slice",
         repoPath: tempRepoPath,
+        workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
         worktree: { enabled: true }
       },
       { Authorization: "Bearer secret-token" }
@@ -597,6 +630,7 @@ describe("feature-sprint-runner", () => {
       promptMarkdown: "Implement slice.",
       cardId: "card-build-test",
       repoPath: tempRepoPath,
+      workspaceBinding: await reserveWorkspaceBinding(tempRepoPath!),
       worktree: { enabled: true }
     });
     expect(runResult.statusCode).toBe(200);
@@ -677,6 +711,11 @@ describe("feature-sprint-runner", () => {
       profile: "cursor_implementation",
       promptMarkdown: "Implement fixture.",
       repoPath: path.join(tempRepoPath!, "does-not-exist"),
+      workspaceBinding: {
+        repoPath: path.join(tempRepoPath!, "does-not-exist").replace(/\\/g, "/"),
+        worktreePath: path.join(tempWorktreeRoot!, "missing").replace(/\\/g, "/"),
+        branchName: "life-harness/missing"
+      },
       worktree: { enabled: true },
       executionContext
     });

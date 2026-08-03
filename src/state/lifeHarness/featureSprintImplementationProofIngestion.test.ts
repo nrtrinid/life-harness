@@ -89,7 +89,25 @@ async function createReadyAttempt(
   });
   const memory = createMemoryPort(seed.state);
   const runner = {
-    run: vi.fn(async (request: FeatureSprintRunnerRequest) => responseFactory(request)),
+    reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+      ok: true as const,
+      workspaceBinding: {
+        repoPath: request.repoPath,
+        worktreePath: "C:/tmp/life-harness-feature-worktrees/proof-test",
+        branchName: "life-harness/proof-test"
+      }
+    })),
+    run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+      const response = responseFactory(request);
+      return request.workspaceBinding
+        ? {
+            ...response,
+            workspaceBinding: response.workspaceBinding ?? request.workspaceBinding,
+            worktreePath: response.worktreePath ?? request.workspaceBinding.worktreePath,
+            branchName: response.branchName ?? request.workspaceBinding.branchName
+          }
+        : response;
+    }),
     getAttemptStatus: vi.fn()
   };
   const orchestration = createFeatureSprintWorkerOrchestration({

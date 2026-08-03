@@ -124,7 +124,20 @@ async function readyReview(
   const implementation = createFeatureSprintWorkerOrchestration({
     state: memory.port,
     runner: {
-      run: vi.fn(async (request: FeatureSprintRunnerRequest) => implementationResponse(request)),
+      reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+        ok: true as const,
+        workspaceBinding: {
+          repoPath: request.repoPath,
+          worktreePath: "C:/tmp/life-harness-feature-worktrees/review-ingestion",
+          branchName: "life-harness/review-ingestion"
+        }
+      })),
+      run: vi.fn(async (request: FeatureSprintRunnerRequest) => {
+        const response = implementationResponse(request);
+        return request.workspaceBinding
+          ? { ...response, workspaceBinding: request.workspaceBinding, worktreePath: request.workspaceBinding.worktreePath, branchName: request.workspaceBinding.branchName }
+          : response;
+      }),
       getAttemptStatus: vi.fn()
     },
     createAttemptId: () => "attempt-implementation"
@@ -145,6 +158,14 @@ async function readyReview(
   if (!proof.ok) throw new Error(proof.message);
 
   const reviewRunner = {
+    reserveWorkspace: vi.fn(async (request: { repoPath: string }) => ({
+      ok: true as const,
+      workspaceBinding: {
+        repoPath: request.repoPath,
+        worktreePath: "C:/tmp/life-harness-feature-worktrees/review-ingestion",
+        branchName: "life-harness/review-ingestion"
+      }
+    })),
     run: vi.fn(async (request: FeatureSprintRunnerRequest) =>
       reviewFactory ? reviewFactory(request) : reviewResponse(request, status)
     ),
