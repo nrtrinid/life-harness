@@ -104,8 +104,11 @@ def test_build_history_preserves_system_and_order() -> None:
         ],
     )
     system, history, message = build_coding_history(req)
-    assert "Use pytest." in system
-    assert "concise local coding assistant" in system.lower()
+    # A caller-supplied system prompt is authoritative and forwarded verbatim;
+    # the lane shell is the default only when the caller supplies none, so it is
+    # not layered on top of the caller's own output contract.
+    assert system == "Use pytest."
+    assert "concise local coding assistant" not in system.lower()
     assert [t.content for t in history] == ["a", "b"]
     assert message == "c"
     assert "recent_turns" not in system

@@ -146,13 +146,23 @@ def flatten_coding_text(content: str | list[Any]) -> str:
 def build_coding_history(
     request: CodingChatRequest,
 ) -> tuple[str, list[ConversationTurn], str]:
-    """Return (system, prior_turns, latest_user_message) for text-only backends."""
+    """Return (system, prior_turns, latest_user_message) for text-only backends.
+
+    The lane shell is a *default* system prompt, not a wrapper. When the caller
+    supplies its own system prompt that prompt is authoritative and is forwarded
+    verbatim as the only system message, so the coding lane is transport: the
+    model sees exactly what the caller asked for.
+
+    Prepending the shell is not neutral. It is an assistant-persona document that
+    changes the response surface the model produces — measurably overriding an
+    explicit caller constraint such as "do not use Markdown fences" — so it must
+    not be layered on top of a caller-supplied system prompt. Lane containment
+    (no memories, no board context, no tool execution, metadata never in prompts)
+    is enforced structurally by this module and the providers, not by shell prose.
+    """
     coding_shell = build_coding_system_prompt()
     caller_system = (request.system or "").strip()
-    if caller_system:
-        system = f"{coding_shell}\n\n# Caller system instructions\n{caller_system}"
-    else:
-        system = coding_shell
+    system = caller_system or coding_shell
 
     prior = request.messages[:-1]
     history = [

@@ -1521,9 +1521,12 @@ class MockProvider:
         assert coding_prompt.strip() != raw_lab_prompt.strip()
 
         system, history, message = build_coding_history(typed)
-        assert "concise local coding assistant" in system.lower()
         if typed.system:
-            assert typed.system in system
+            # Caller-supplied system prompts are authoritative and forwarded
+            # verbatim; the lane shell is only the default when there is none.
+            assert system == typed.system.strip()
+        else:
+            assert "concise local coding assistant" in system.lower()
         # Memories / board markers must not appear.
         assert "companion_self_memories" not in system.lower()
         assert "HarnessContext" not in system
