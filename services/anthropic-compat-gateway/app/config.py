@@ -50,6 +50,7 @@ class Settings:
     )
     local_coding_max_response_bytes: int = DEFAULT_LOCAL_CODING_MAX_RESPONSE_BYTES
     local_coding_model_alias: str = DEFAULT_LOCAL_CODING_MODEL_ALIAS
+    enable_local_coding_stream_tools: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -120,6 +121,9 @@ class Settings:
             local_coding_model_alias=os.getenv(
                 "ACGW_LOCAL_CODING_MODEL_ALIAS",
                 DEFAULT_LOCAL_CODING_MODEL_ALIAS,
+            ),
+            enable_local_coding_stream_tools=_env_flag(
+                "ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS", False
             ),
         )
 

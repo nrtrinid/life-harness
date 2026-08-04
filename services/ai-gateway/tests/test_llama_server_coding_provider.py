@@ -453,8 +453,10 @@ def test_non_stream_translation_usage_and_stop(fake_server) -> None:
     assert sent["temperature"] == 0.3
     assert sent["top_p"] == 0.8
     assert [item["role"] for item in sent["messages"]] == ["system", "user", "assistant", "user"]
-    assert "concise local coding assistant" in sent["messages"][0]["content"].lower()
-    assert "Caller instructions" in sent["messages"][0]["content"]
+    # The caller's system prompt is authoritative on this lane: forwarded
+    # verbatim, with no gateway-authored persona layered in front of it.
+    assert sent["messages"][0]["content"] == "Caller instructions"
+    assert "concise local coding assistant" not in sent["messages"][0]["content"].lower()
     assert sent["messages"][-1]["content"] == "normal"
     serialized = json.dumps(sent)
     assert "private_board_value" not in serialized
