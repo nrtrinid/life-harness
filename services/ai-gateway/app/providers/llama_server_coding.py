@@ -42,6 +42,12 @@ from app.providers.base import (
 )
 
 logger = logging.getLogger(__name__)
+#: Session evidence directories capture uvicorn's own stdout, not this
+#: module's application logger (which has no handler attached anywhere in
+#: this process and silently drops records). Write evidence specifically
+#: must be visible in session evidence, so it is logged through uvicorn's
+#: own already-configured logger rather than ``logger`` above.
+_evidence_logger = logging.getLogger("uvicorn.error")
 
 LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
@@ -500,7 +506,7 @@ def _create_write_file_or_raise(arguments: dict[str, Any], settings: Settings) -
             worktree_root=worktree_root,
         )
     except WriteRejected as exc:
-        logger.info(
+        _evidence_logger.info(
             "coding_write_rejected requested_path=%r reason=%s",
             requested_path,
             exc.reason,
@@ -508,7 +514,7 @@ def _create_write_file_or_raise(arguments: dict[str, Any], settings: Settings) -
         raise ProviderParseError(f"llama-server emitted an invalid Write call: {exc.reason}") from exc
 
     normalized = resolved.relative_to(worktree_root.resolve(strict=True)).as_posix()
-    logger.info(
+    _evidence_logger.info(
         "coding_write_created requested_path=%r normalized_path=%s byte_count=%d",
         requested_path,
         normalized,

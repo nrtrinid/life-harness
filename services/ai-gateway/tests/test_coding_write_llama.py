@@ -9,6 +9,7 @@ test -- but a *real* temporary directory stands in for the worktree root, so
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -381,6 +382,57 @@ def test_prose_resembling_a_write_call_remains_text_only(worktree: Path) -> None
     assert response.stop_reason == "end_turn"
     assert response.content[0].text == prose
     assert not (worktree / "x").exists()
+
+
+# --- evidence logging reaches session evidence -----------------------
+
+
+def test_successful_creation_logs_evidence_via_uvicorn_logger(
+    worktree: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Session evidence directories capture uvicorn's own stdout stream, not
+    # this module's plain application logger (which has no attached handler
+    # anywhere in this process). Evidence must be logged through uvicorn's
+    # own logger to actually reach session evidence -- this asserts it does,
+    # and that it never includes the file content itself.
+    settings = _settings(worktree)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        _parse_non_stream(
+            _native_response(
+                message={
+                    "content": "",
+                    "tool_calls": [_write_call("src/core/logged.ts", "secret-content-marker")],
+                }
+            ),
+            _request(),
+            settings,
+        )
+    messages = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
+    assert "coding_write_created" in messages
+    assert "src/core/logged.ts" in messages
+    assert "byte_count=" in messages
+    assert "secret-content-marker" not in messages
+
+
+def test_rejected_creation_logs_evidence_with_reason(
+    worktree: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = _settings(worktree)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        with pytest.raises(ProviderParseError):
+            _parse_non_stream(
+                _native_response(
+                    message={
+                        "content": "",
+                        "tool_calls": [_write_call("src/core/scoring.ts", "clobbered")],
+                    }
+                ),
+                _request(),
+                settings,
+            )
+    messages = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
+    assert "coding_write_rejected" in messages
+    assert "already exists" in messages
 
 
 # --- tool-turn budget applies uniformly ------------------------------------
