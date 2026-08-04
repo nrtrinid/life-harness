@@ -136,6 +136,50 @@ Describe 'ConvertTo-B70AllowedToolsArgument' {
     }
 }
 
+Describe 'ConvertTo-B70ClaudeCodeArguments' {
+    # Regression: a live run failed startup with "--no-session-persistence
+    # can only be used with --print mode." because the interactive branch
+    # unconditionally included print-only flags.
+    #
+    # NOTE: Pester 3.4's `Should Contain` unrolls a piped array one element
+    # at a time and treats each element as a *file path* to inspect (see
+    # Functions\Assertions\Contain.ps1) -- it is not an array-membership
+    # check here. Use PowerShell's own -contains operator against the whole
+    # array instead, asserted with `Should Be`.
+    It 'omits --no-session-persistence in interactive mode (no Prompt)' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk'
+        ($result -contains '--no-session-persistence') | Should Be $false
+    }
+
+    It 'omits --print / -p in interactive mode (no Prompt)' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk'
+        ($result -contains '-p') | Should Be $false
+        ($result -contains '--print') | Should Be $false
+    }
+
+    It 'interactive mode still carries --bare, --model, --allowedTools, and --permission-mode' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk'
+        $result | Should Be @('--bare', '--model', 'local-qwen-coding', '--allowedTools', 'Read,Edit', '--permission-mode', 'dontAsk')
+    }
+
+    It 'print mode (Prompt supplied) retains -p and --no-session-persistence' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk' -Prompt 'Fix the bug in x.py.'
+        ($result -contains '-p') | Should Be $true
+        ($result -contains '--no-session-persistence') | Should Be $true
+    }
+
+    It 'print mode retains --output-format stream-json and --verbose, with the prompt text last' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk' -Prompt 'Fix the bug in x.py.'
+        $result | Should Be @('--bare', '--model', 'local-qwen-coding', '--allowedTools', 'Read,Edit', '--permission-mode', 'dontAsk', '-p', '--no-session-persistence', '--output-format', 'stream-json', '--verbose', 'Fix the bug in x.py.')
+    }
+
+    It 'an empty-string Prompt is treated the same as no Prompt (interactive)' {
+        $result = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools 'Read,Edit' -PermissionMode 'dontAsk' -Prompt ''
+        ($result -contains '--no-session-persistence') | Should Be $false
+        ($result -contains '-p') | Should Be $false
+    }
+}
+
 Describe 'ConvertTo-B70ShellTransportCommand mirrors the Python-side wrapper exactly' {
     It 'wraps a Windows backslash path unchanged inside cmd.exe //c' {
         $command = 'C:\Users\nicki\Projects\life-harness\services\ai-gateway\.venv\Scripts\python.exe -m pytest services/ai-gateway/tests/test_dogfood_math.py -q'

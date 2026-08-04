@@ -119,6 +119,45 @@ function ConvertTo-B70AllowedToolsArgument {
     return ($tools -join ',')
 }
 
+function ConvertTo-B70ClaudeCodeArguments {
+    <#
+    .SYNOPSIS
+        Build the argument list passed to `claude` (via npx), split cleanly
+        between interactive and print/non-interactive (-p) launches.
+    .DESCRIPTION
+        Several Claude Code flags — --no-session-persistence,
+        --output-format, --forward-subagent-text, --include-partial-messages,
+        etc. — are print-mode-only ("only works with --print" per `claude
+        --help`) and error out ("--no-session-persistence can only be used
+        with --print mode.") if passed to an interactive launch. This
+        function is the single place that decides which flags apply to which
+        mode, so the two call sites in b70-agent.ps1 can never drift apart
+        again and so the split is unit-testable without spawning `claude`.
+
+        Interactive mode (no -Prompt): starts the real REPL. Only flags that
+        are valid for every mode are included.
+
+        Print mode (-Prompt supplied): adds -p and the print-only flags this
+        launcher relies on for scripted/dogfood runs (--no-session-persistence
+        so sessions from ephemeral qualification runs are never written to
+        disk, plus --output-format stream-json --verbose for transcript
+        capture). The prompt text itself is always the final argument.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Model,
+        [Parameter(Mandatory)][string]$AllowedTools,
+        [Parameter(Mandatory)][string]$PermissionMode,
+        [string]$Prompt
+    )
+    $common = @('--bare', '--model', $Model, '--allowedTools', $AllowedTools, '--permission-mode', $PermissionMode)
+
+    if ([string]::IsNullOrWhiteSpace($Prompt)) {
+        return $common
+    }
+
+    return $common + @('-p', '--no-session-persistence', '--output-format', 'stream-json', '--verbose', $Prompt)
+}
+
 function ConvertTo-B70ShellTransportCommand {
     <#
     .SYNOPSIS
@@ -322,6 +361,7 @@ Export-ModuleMember -Function `
     Resolve-B70ApprovedWorktree, `
     Test-B70CleanWorktree, `
     ConvertTo-B70AllowedToolsArgument, `
+    ConvertTo-B70ClaudeCodeArguments, `
     ConvertTo-B70ShellTransportCommand, `
     Get-B70GitWorktreeInfo, `
     Get-B70GitState, `
