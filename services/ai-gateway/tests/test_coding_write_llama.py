@@ -9,7 +9,8 @@ test -- but a *real* temporary directory stands in for the worktree root, so
 from __future__ import annotations
 
 import json
-import logging
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -385,54 +386,67 @@ def test_prose_resembling_a_write_call_remains_text_only(worktree: Path) -> None
 
 
 # --- evidence logging reaches session evidence -----------------------
+#
+# These spawn a real, separate `python -c` subprocess with its stdout piped,
+# mirroring exactly how the launcher actually runs ai-gateway (a fresh
+# process whose stdout is redirected to a session evidence file) -- not
+# caplog or capsys/capfd, both of which interact unreliably with a
+# module-level logging handler bound once at import time inside pytest's own
+# nested stdout-capture stack. This is the only way to honestly prove
+# evidence output survives to a real, freshly started process's stdout,
+# which is the actual, literal claim being made.
+
+_AI_GATEWAY_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_successful_creation_logs_evidence_via_uvicorn_logger(
-    worktree: Path, caplog: pytest.LogCaptureFixture
+def _run_write_evidence_subprocess(worktree: Path, *, arguments: dict[str, Any]) -> str:
+    script = (
+        "from dataclasses import replace\n"
+        "from app.config import get_settings\n"
+        "from app.providers.llama_server_coding import _create_write_file_or_raise\n"
+        f"settings = replace(get_settings(), coding_worktree_root={str(worktree)!r})\n"
+        f"arguments = {arguments!r}\n"
+        "try:\n"
+        "    _create_write_file_or_raise(arguments, settings)\n"
+        "except Exception:\n"
+        "    pass\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=_AI_GATEWAY_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return result.stdout
+
+
+def test_successful_creation_logs_evidence_to_a_real_subprocess_stdout(worktree: Path) -> None:
+    out = _run_write_evidence_subprocess(
+        worktree,
+        arguments={"file_path": "src/core/logged.ts", "content": "secret-content-marker"},
+    )
+    assert "coding_write_created" in out
+    assert "src/core/logged.ts" in out
+    assert "byte_count=" in out
+    assert "secret-content-marker" not in out
+    assert (worktree / "src" / "core" / "logged.ts").read_text(encoding="utf-8") == (
+        "secret-content-marker"
+    )
+
+
+def test_rejected_creation_logs_evidence_with_reason_to_a_real_subprocess_stdout(
+    worktree: Path,
 ) -> None:
-    # Session evidence directories capture uvicorn's own stdout stream, not
-    # this module's plain application logger (which has no attached handler
-    # anywhere in this process). Evidence must be logged through uvicorn's
-    # own logger to actually reach session evidence -- this asserts it does,
-    # and that it never includes the file content itself.
-    settings = _settings(worktree)
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
-        _parse_non_stream(
-            _native_response(
-                message={
-                    "content": "",
-                    "tool_calls": [_write_call("src/core/logged.ts", "secret-content-marker")],
-                }
-            ),
-            _request(),
-            settings,
-        )
-    messages = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
-    assert "coding_write_created" in messages
-    assert "src/core/logged.ts" in messages
-    assert "byte_count=" in messages
-    assert "secret-content-marker" not in messages
-
-
-def test_rejected_creation_logs_evidence_with_reason(
-    worktree: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    settings = _settings(worktree)
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
-        with pytest.raises(ProviderParseError):
-            _parse_non_stream(
-                _native_response(
-                    message={
-                        "content": "",
-                        "tool_calls": [_write_call("src/core/scoring.ts", "clobbered")],
-                    }
-                ),
-                _request(),
-                settings,
-            )
-    messages = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
-    assert "coding_write_rejected" in messages
-    assert "already exists" in messages
+    out = _run_write_evidence_subprocess(
+        worktree,
+        arguments={"file_path": "src/core/scoring.ts", "content": "clobbered"},
+    )
+    assert "coding_write_rejected" in out
+    assert "already exists" in out
+    assert (worktree / "src" / "core" / "scoring.ts").read_text(encoding="utf-8") == (
+        "export const X = 1;\n"
+    )
 
 
 # --- tool-turn budget applies uniformly ------------------------------------

@@ -6,6 +6,7 @@ import codecs
 import json
 import logging
 import re
+import sys
 import threading
 import time
 import uuid
@@ -42,12 +43,24 @@ from app.providers.base import (
 )
 
 logger = logging.getLogger(__name__)
-#: Session evidence directories capture uvicorn's own stdout, not this
-#: module's application logger (which has no handler attached anywhere in
-#: this process and silently drops records). Write evidence specifically
-#: must be visible in session evidence, so it is logged through uvicorn's
-#: own already-configured logger rather than ``logger`` above.
-_evidence_logger = logging.getLogger("uvicorn.error")
+#: Session evidence directories capture the ai-gateway process's own stdout
+#: (see b70-agent.ps1's ``-RedirectStandardOutput``). Neither this module's
+#: plain application logger nor uvicorn's own loggers are guaranteed to have
+#: a handler that reaches that exact stream in every launch configuration
+#: this process can be started with (observed directly: uvicorn's own
+#: startup banner lands on stderr, and a request-time INFO record through
+#: "uvicorn.error" did not appear in either stream during a live launcher
+#: run). Write evidence specifically must reach session evidence reliably,
+#: so it gets its own logger with its own explicit, always-present handler
+#: writing straight to sys.stdout -- independent of whatever the surrounding
+#: process does or does not configure.
+_evidence_logger = logging.getLogger("app.coding_write_evidence")
+if not _evidence_logger.handlers:
+    _evidence_handler = logging.StreamHandler(sys.stdout)
+    _evidence_handler.setFormatter(logging.Formatter("%(message)s"))
+    _evidence_logger.addHandler(_evidence_handler)
+    _evidence_logger.setLevel(logging.INFO)
+    _evidence_logger.propagate = False
 
 LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
