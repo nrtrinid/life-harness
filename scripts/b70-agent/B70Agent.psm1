@@ -97,7 +97,7 @@ function Test-B70CleanWorktree {
 function ConvertTo-B70AllowedToolsArgument {
     <#
     .SYNOPSIS
-        Build Claude Code's --allowedTools value. Read/Edit are always
+        Build Claude Code's --allowedTools value. Read/Edit/Write are always
         included; Bash is scoped to the exact approved command via Claude
         Code's own Bash(<command>) permission syntax when one is supplied —
         a client-side layer on top of, never instead of, ai-gateway's own
@@ -110,9 +110,16 @@ function ConvertTo-B70AllowedToolsArgument {
         string it receives against this scope; passing the unwrapped form
         here causes every (correctly wrapped) approved-test call to be
         denied client-side before it ever reaches a shell.
+
+        Write is offered unconditionally, exactly like Read/Edit: the real
+        enforcement of create-only, worktree-confined semantics lives
+        server-side in ai-gateway (app.coding_write_tool), gated on this same
+        session's worktree root, not on anything this client-side scope
+        grants. This scope is a redundant, defense-in-depth layer on top of
+        that -- never the authority for it.
     #>
     param([string]$ApprovedTestCommand)
-    $tools = @('Read', 'Edit')
+    $tools = @('Read', 'Edit', 'Write')
     if (-not [string]::IsNullOrWhiteSpace($ApprovedTestCommand)) {
         $tools += "Bash($ApprovedTestCommand)"
     }

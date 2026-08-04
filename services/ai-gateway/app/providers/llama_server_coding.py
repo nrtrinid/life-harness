@@ -5,11 +5,14 @@ from __future__ import annotations
 import codecs
 import json
 import logging
+import os
 import re
+import sys
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,6 +33,7 @@ from app.coding_models import (
 from app.coding_semantic import CodingToolUseResult, finalize_semantic_result
 from app.coding_stream import _sse
 from app.coding_tools_schema import validate_input_against_schema
+from app.coding_write_tool import WriteRejected, create_file_create_only
 from app.config import Settings
 from app.models import CodingBackendHealth
 from app.prompt_loader import build_coding_system_prompt
@@ -46,6 +50,7 @@ LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
 )
 LIVE_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
 APPROVED_TEST_TOOL_NAME = "Bash"
+WRITE_TOOL_NAME = "Write"
 LLAMA_SERVER_TOOL_STREAM_NOT_SUPPORTED = (
     "llama-server coding tools use buffered non-streaming generation"
 )
@@ -270,15 +275,24 @@ def _prior_tool_ids(messages: list[CodingMessage]) -> set[str]:
 
 
 def _effective_tool_allowlist(settings: Settings) -> frozenset[str]:
-    """Read/Edit are always allowed; Bash joins only when a test command is configured.
+    """Read/Edit are always allowed. Bash and Write join only when this
+    process-local session is configured to enforce their respective safety
+    boundaries.
 
-    The approved command is process-local Settings, loaded once from the
-    environment at launch by the session's own ai-gateway process. No request
-    field can add, change, or widen it.
+    Both the approved test command and the worktree root are process-local
+    Settings, loaded once from the environment at launch by the session's own
+    ai-gateway process. No request field can add, change, or widen either.
+    Write is gated on ``coding_worktree_root`` specifically because that is
+    the value this process needs to enforce create-only, worktree-confined
+    writes (see ``app.coding_write_tool``); without it, this process cannot
+    validate a Write call at all, so it must not offer the capability.
     """
+    allowlist = LIVE_TOOL_ALLOWLIST
     if settings.coding_approved_test_command:
-        return LIVE_TOOL_ALLOWLIST | {APPROVED_TEST_TOOL_NAME}
-    return LIVE_TOOL_ALLOWLIST
+        allowlist = allowlist | {APPROVED_TEST_TOOL_NAME}
+    if settings.coding_worktree_root:
+        allowlist = allowlist | {WRITE_TOOL_NAME}
+    return allowlist
 
 
 def _completed_test_invocations(messages: list[CodingMessage]) -> int:
@@ -466,6 +480,72 @@ def _validate_tool_history(
                     )
 
 
+def _log_write_evidence(message: str, settings: Settings) -> None:
+    """Record one line of controller-observed Write evidence.
+
+    Deliberately not a bare ``print``/``logging`` call relying on this
+    process's own stdout or stderr reaching session evidence: a live
+    launcher run proved that path unreliable (this process's stdout is
+    redirected to a session evidence file via a Windows ``Start-Process
+    -RedirectStandardOutput`` launch, which was observed, directly, to
+    silently drop output written moments before the parent process exits --
+    a pre-existing characteristic of that launch mechanism, not something
+    this module's logging choices can route around). Writing straight to a
+    file path the launcher itself owns and already places inside the same
+    session evidence directory (``SCOUT_CODING_WRITE_EVIDENCE_LOG``, process-
+    local Settings, never from a request field) sidesteps that dependency
+    entirely. A best-effort stdout echo is kept too, for direct/manual runs
+    where no such path is configured.
+    """
+    print(message, file=sys.stdout, flush=True)
+    if not settings.coding_write_evidence_log:
+        return
+    try:
+        with open(settings.coding_write_evidence_log, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(message + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        # Evidence logging must never fail the request it is describing.
+        pass
+
+
+def _create_write_file_or_raise(arguments: dict[str, Any], settings: Settings) -> None:
+    """Validate and atomically create the file a Write tool call requested.
+
+    Never touches the filesystem for anything the checks reject. On success,
+    the file already exists with the exact requested content by the time
+    this returns -- Claude Code's own subsequent native Write execution is a
+    same-bytes no-op, not a real second write of anything new. Logs
+    controller-observed evidence either way (never the file content itself).
+    """
+    if not settings.coding_worktree_root:
+        raise ProviderParseError(
+            "llama-server requested Write with no worktree root configured for this session"
+        )
+    requested_path = arguments.get("file_path") if isinstance(arguments, dict) else None
+    worktree_root = Path(settings.coding_worktree_root)
+    try:
+        resolved, byte_count = create_file_create_only(
+            file_path=requested_path,
+            content=arguments.get("content") if isinstance(arguments, dict) else None,
+            worktree_root=worktree_root,
+        )
+    except WriteRejected as exc:
+        _log_write_evidence(
+            f"coding_write_rejected requested_path={requested_path!r} reason={exc.reason}",
+            settings,
+        )
+        raise ProviderParseError(f"llama-server emitted an invalid Write call: {exc.reason}") from exc
+
+    normalized = resolved.relative_to(worktree_root.resolve(strict=True)).as_posix()
+    _log_write_evidence(
+        f"coding_write_created requested_path={requested_path!r} "
+        f"normalized_path={normalized} byte_count={byte_count}",
+        settings,
+    )
+
+
 def _parse_tool_call(
     *,
     raw_calls: list[Any],
@@ -537,6 +617,18 @@ def _parse_tool_call(
         arguments = {
             "command": _shell_transport_command(settings.coding_approved_test_command)
         }
+    elif name == WRITE_TOOL_NAME:
+        # Full schema validation (required fields, additionalProperties)
+        # must happen before any filesystem side effect: an otherwise-
+        # rejected call (e.g. carrying an extra field) must never create a
+        # file first and get rejected second.
+        try:
+            validate_input_against_schema(arguments, schemas[name], tool_name=name)
+        except ProviderInputError as exc:
+            raise ProviderParseError(
+                "llama-server emitted invalid coding tool arguments"
+            ) from exc
+        _create_write_file_or_raise(arguments, settings)
 
     try:
         result = finalize_semantic_result(

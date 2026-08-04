@@ -286,3 +286,29 @@ def test_bash_tool_name_reaches_upstream_when_stream_tools_enabled() -> None:
         provider.close()
     assert calls == 1
     assert events[0][0] == "message_start"
+
+
+def test_write_tool_name_reaches_upstream_when_stream_tools_enabled() -> None:
+    # Same pre-check-layer relationship as Bash above: "Write" is a
+    # legitimate name here (create-only path/content enforcement is
+    # ai-gateway's job, not ACGW's) while a genuinely unapproved name is
+    # still rejected before any upstream call.
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=_tool_payload())
+
+    provider = _provider(handler)
+    try:
+        events = list(
+            provider.stream_events(
+                _request(tools=[_tool("Read"), _tool("Write")]),
+                scenario="local",
+            )
+        )
+    finally:
+        provider.close()
+    assert calls == 1
+    assert events[0][0] == "message_start"

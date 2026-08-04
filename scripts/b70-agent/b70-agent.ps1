@@ -157,6 +157,8 @@ set "SCOUT_CODING_LLAMA_TIMEOUT_SECONDS=180"
 $toolsEnabledLine
 set "SCOUT_CODING_MAX_TOOL_TURNS=$MaxTurns"
 set "SCOUT_CODING_MAX_TEST_INVOCATIONS=$MaxTestInvocations"
+set "SCOUT_CODING_WORKTREE_ROOT=$worktreePath"
+set "SCOUT_CODING_WRITE_EVIDENCE_LOG=$sessionDir\write-evidence.log"
 $approvedCommandLine
 powershell -NoProfile -ExecutionPolicy Bypass -Command "`$p = Start-Process -FilePath '$CanonicalVenvPython' -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8111','--log-level','info') -WorkingDirectory '$worktreePath\services\ai-gateway' -RedirectStandardOutput '$aiGatewayStdout' -RedirectStandardError '$aiGatewayStderr' -PassThru -WindowStyle Hidden; Set-Content -LiteralPath '$aiGatewayPidFile' -Value `$p.Id -Encoding ascii -NoNewline; Wait-Process -Id `$p.Id"
 "@ | Set-Content -Path $aiGatewayCmd -Encoding ASCII
