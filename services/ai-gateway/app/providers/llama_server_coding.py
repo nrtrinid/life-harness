@@ -54,8 +54,8 @@ FINAL_ANSWER_DIRECTIVE = (
     "available tool results. Do not request another tool."
 )
 SINGLE_TOOL_CALL_DIRECTIVE = (
-    "When using a tool, return exactly one tool call and no assistant text in that "
-    "response. Never combine prose with a tool call."
+    "When using a tool, return exactly one native tool call. Brief assistant "
+    "narration may accompany it, but never encode a tool call in prose."
 )
 _SSE_BOUNDARY_RE = re.compile(r"\r?\n\r?\n")
 CODING_LLAMA_HEALTH_MAX_RESPONSE_BYTES = 4096
@@ -281,17 +281,6 @@ def _effective_tool_allowlist(settings: Settings) -> frozenset[str]:
     return LIVE_TOOL_ALLOWLIST
 
 
-def _normalize_command(text: str) -> str:
-    """Collapse leading/trailing/internal whitespace runs to single spaces.
-
-    This is the only normalization applied before the exact-match check, so
-    it is also the only thing that can never distinguish two command strings:
-    any other difference (chaining, redirection, extra arguments, a different
-    executable, appended shell syntax) fails the equality check below.
-    """
-    return " ".join(text.split())
-
-
 def _completed_test_invocations(messages: list[CodingMessage]) -> int:
     count = 0
     for message in messages:
@@ -303,37 +292,36 @@ def _completed_test_invocations(messages: list[CodingMessage]) -> int:
     return count
 
 
-#: Fields Claude Code's own Bash tool schema may send that carry no execution
-#: semantics of their own (pure caller-facing metadata). Anything outside this
-#: set (`timeout`, `run_in_background`, or any other field) is rejected: only
-#: fields that cannot change what runs, or how, are ever tolerated alongside
-#: the exact-match `command`.
-_APPROVED_TEST_OPTIONAL_ARGUMENT_KEYS = frozenset({"description"})
+APPROVED_TEST_REQUEST_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": False,
+}
 
 
-def _approved_test_check(arguments: Any, settings: Settings) -> tuple[bool, str]:
-    """Return (ok, reason) for a proposed or historical Bash call's arguments.
+def _approved_test_request_check(arguments: Any) -> tuple[bool, str]:
+    """Validate the model-facing approved-test request.
 
-    Pure and stateless: does not execute anything and does not consult prior
-    messages. Invocation-count budgeting is a separate, caller-owned check.
+    Empty arguments are an intentional capability request, not an incomplete
+    Bash command. The trusted command is injected below from process-local
+    Settings, so model output can never alter executable text.
     """
+    if not isinstance(arguments, dict):
+        return False, "approved-test arguments must be an object"
+    if arguments:
+        return False, "approved-test requests must use empty arguments"
+    return True, "ok"
+
+
+def _injected_approved_test_check(arguments: Any, settings: Settings) -> tuple[bool, str]:
+    """Validate the gateway-injected Bash input stored in a transcript."""
     approved = settings.coding_approved_test_command
     if not approved:
         return False, "the Bash tool is not configured for this session"
     if not isinstance(arguments, dict):
         return False, "Bash arguments must be an object"
-    if "command" not in arguments:
-        return False, "Bash call must include a command field"
-    extra = set(arguments.keys()) - {"command"} - _APPROVED_TEST_OPTIONAL_ARGUMENT_KEYS
-    if extra:
-        return False, f"Bash call contains unsupported fields: {sorted(extra)}"
-    if "description" in arguments and not isinstance(arguments["description"], str):
-        return False, "Bash description must be a string"
-    command = arguments.get("command")
-    if not isinstance(command, str):
-        return False, "Bash command must be a string"
-    if _normalize_command(command) != _normalize_command(approved):
-        return False, "Bash command does not match the approved test command"
+    if arguments != {"command": approved}:
+        return False, "Bash transcript input does not match the injected approved test command"
     return True, "ok"
 
 
@@ -373,7 +361,7 @@ def _tool_aware_messages(
                             "function": {
                                 "name": block.name,
                                 "arguments": json.dumps(
-                                    block.input,
+                                    {} if block.name == APPROVED_TEST_TOOL_NAME else block.input,
                                     ensure_ascii=False,
                                     separators=(",", ":"),
                                 ),
@@ -439,7 +427,7 @@ def _validate_tool_history(
                 tool_name=block.name,
             )
             if block.name == APPROVED_TEST_TOOL_NAME:
-                ok, reason = _approved_test_check(block.input, settings)
+                ok, reason = _injected_approved_test_check(block.input, settings)
                 if not ok:
                     raise ProviderInputError(
                         f"coding transcript contains an invalid Bash call: {reason}"
@@ -463,11 +451,9 @@ def _parse_tool_call(
         raise ProviderParseError(
             "llama-server must return exactly one coding tool call"
         )
-    if content is not None and (
-        not isinstance(content, str) or bool(content.strip())
-    ):
+    if content is not None and not isinstance(content, str):
         raise ProviderParseError(
-            "llama-server returned text alongside a coding tool call"
+            "llama-server coding tool-call narration must be text"
         )
     if _completed_tool_rounds(request.messages) >= settings.coding_max_tool_turns:
         raise ProviderParseError(
@@ -504,13 +490,17 @@ def _parse_tool_call(
             "llama-server coding tool arguments must decode to an object"
         )
     if name == APPROVED_TEST_TOOL_NAME:
-        ok, reason = _approved_test_check(arguments, settings)
+        ok, reason = _approved_test_request_check(arguments)
         if not ok:
             raise ProviderParseError(f"llama-server emitted an invalid Bash call: {reason}")
         if _completed_test_invocations(request.messages) >= settings.coding_max_test_invocations:
             raise ProviderParseError(
                 "llama-server requested Bash after the test-invocation budget was exhausted"
             )
+        # Claude Code still owns the actual Bash executor. Its native tool
+        # schema requires a command, so only this gateway turns the empty,
+        # model-facing capability request into the session-trusted command.
+        arguments = {"command": settings.coding_approved_test_command}
 
     try:
         result = finalize_semantic_result(
@@ -681,10 +671,10 @@ def _payload(
                 tool.name == APPROVED_TEST_TOOL_NAME for tool in request.tools
             ):
                 system = (
-                    f"{system}\n\nYou may run exactly this test command via the Bash "
-                    f"tool, verbatim and with no other arguments, at most "
-                    f"{settings.coding_max_test_invocations} times this session: "
-                    f"{settings.coding_approved_test_command}"
+                    f"{system}\n\nYou may request the session-approved test via the Bash "
+                    f"tool with an empty argument object, at most "
+                    f"{settings.coding_max_test_invocations} times this session. "
+                    "Do not send command text or any Bash arguments."
                 )
             tool_specs = [
                 {
@@ -692,7 +682,11 @@ def _payload(
                     "function": {
                         "name": tool.name,
                         "description": tool.description or "",
-                        "parameters": tool.input_schema or {"type": "object"},
+                        "parameters": (
+                            APPROVED_TEST_REQUEST_SCHEMA
+                            if tool.name == APPROVED_TEST_TOOL_NAME
+                            else tool.input_schema or {"type": "object"}
+                        ),
                     },
                 }
                 for tool in offered_tools

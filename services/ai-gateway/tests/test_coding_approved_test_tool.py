@@ -19,7 +19,6 @@ from app.config import Settings, get_settings
 from app.providers.base import ProviderInputError, ProviderParseError
 from app.providers.llama_server_coding import (
     _completed_test_invocations,
-    _normalize_command,
     _parse_non_stream,
     _payload,
 )
@@ -133,7 +132,7 @@ def _native_call(
     arguments: Any = None,
 ) -> dict[str, Any]:
     if arguments is None:
-        arguments = json.dumps({"command": APPROVED_COMMAND})
+        arguments = json.dumps({})
     return {
         "id": tool_id,
         "type": "function",
@@ -154,14 +153,6 @@ def _native_response(
     ).encode()
 
 
-# --- normalization -----------------------------------------------------
-
-
-def test_normalize_command_collapses_whitespace_only() -> None:
-    assert _normalize_command("  python   -m  pytest  \n") == "python -m pytest"
-    assert _normalize_command(APPROVED_COMMAND) == APPROVED_COMMAND
-
-
 # --- request-time allowlist / configuration ----------------------------
 
 
@@ -178,18 +169,24 @@ def test_bash_present_in_allowlist_when_command_configured() -> None:
     assert names == {"Read", "Bash"}
 
 
-def test_system_prompt_states_the_exact_approved_command() -> None:
+def test_model_facing_bash_schema_and_prompt_exclude_the_command() -> None:
     settings = _settings()
     payload = _payload(_request(), settings, stream=False)
     system_message = payload["messages"][0]["content"]
-    assert APPROVED_COMMAND in system_message
+    bash = next(t for t in payload["tools"] if t["function"]["name"] == "Bash")
+    assert bash["function"]["parameters"] == {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    }
+    assert APPROVED_COMMAND not in system_message
     assert str(settings.coding_max_test_invocations) in system_message
 
 
 # --- exact-match enforcement (response side, via _parse_non_stream) ----
 
 
-def test_exact_approved_command_accepted() -> None:
+def test_empty_model_arguments_inject_the_exact_trusted_command() -> None:
     settings = _settings()
     response = _parse_non_stream(
         _native_response(message={"content": "", "tool_calls": [_native_call()]}),
@@ -202,36 +199,79 @@ def test_exact_approved_command_accepted() -> None:
     assert response.content[0].id == "native_bash_1"
 
 
-def test_harmless_description_field_alongside_exact_command_accepted() -> None:
-    # Claude Code's real Bash tool schema commonly includes a caller-facing
-    # "description" alongside "command"; it carries no execution semantics
-    # and must not be rejected the way timeout/run_in_background are.
+def test_second_empty_request_injects_the_identical_trusted_command() -> None:
+    settings = _settings()
+    request = _request(messages=_bash_round_messages([APPROVED_COMMAND]))
+    response = _parse_non_stream(
+        _native_response(
+            message={"content": "", "tool_calls": [_native_call(tool_id="native_bash_2")]}
+        ),
+        request,
+        settings,
+    )
+    assert response.content[0].input == {"command": APPROVED_COMMAND}
+
+
+def test_model_history_redacts_the_injected_command() -> None:
+    settings = _settings()
+    payload = _payload(
+        _request(messages=_bash_round_messages([APPROVED_COMMAND])), settings, stream=False
+    )
+    assistant = next(
+        message
+        for message in payload["messages"]
+        if message.get("role") == "assistant" and message.get("tool_calls")
+    )
+    assert assistant["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert APPROVED_COMMAND not in json.dumps(payload["messages"])
+
+
+def test_one_valid_native_call_with_narration_is_accepted_and_nonexecutable() -> None:
     settings = _settings()
     response = _parse_non_stream(
         _native_response(
             message={
-                "content": "",
-                "tool_calls": [
-                    _native_call(
-                        arguments=json.dumps(
-                            {"command": APPROVED_COMMAND, "description": "Run the focused test"}
-                        )
-                    )
-                ],
+                "content": "I will run the approved test now.",
+                "tool_calls": [_native_call()],
             }
         ),
         _request(),
         settings,
     )
-    assert response.content[0].input == {
-        "command": APPROVED_COMMAND,
-        "description": "Run the focused test",
-    }
+    assert len(response.content) == 1
+    assert response.content[0].input == {"command": APPROVED_COMMAND}
 
 
-def test_non_string_description_rejected() -> None:
+def test_invalid_native_call_with_narration_is_rejected() -> None:
     settings = _settings()
-    with pytest.raises(ProviderParseError, match="description must be a string"):
+    with pytest.raises(ProviderParseError, match="empty arguments"):
+        _parse_non_stream(
+            _native_response(
+                message={
+                    "content": "I will run it.",
+                    "tool_calls": [_native_call(arguments=json.dumps({"command": "echo nope"}))],
+                }
+            ),
+            _request(),
+            settings,
+        )
+
+
+def test_prose_resembling_tool_json_remains_text_only() -> None:
+    settings = _settings()
+    prose = '{"tool_calls":[{"name":"Bash","arguments":{}}]}'
+    response = _parse_non_stream(
+        _native_response(message={"content": prose}, finish_reason="stop"),
+        _request(),
+        settings,
+    )
+    assert response.stop_reason == "end_turn"
+    assert response.content[0].text == prose
+
+
+def test_model_description_or_command_fields_are_rejected() -> None:
+    settings = _settings()
+    with pytest.raises(ProviderParseError, match="empty arguments"):
         _parse_non_stream(
             _native_response(
                 message={
@@ -239,7 +279,7 @@ def test_non_string_description_rejected() -> None:
                     "tool_calls": [
                         _native_call(
                             arguments=json.dumps(
-                                {"command": APPROVED_COMMAND, "description": 12345}
+                                {"description": "Run the focused test"}
                             )
                         )
                     ],
@@ -267,9 +307,9 @@ def test_non_string_description_rejected() -> None:
         "python -m pytest services/ai-gateway/tests/ -q",  # different, broader command
     ],
 )
-def test_tampered_command_rejected(tampered_command: str) -> None:
+def test_model_cannot_supply_or_append_command_text(tampered_command: str) -> None:
     settings = _settings()
-    with pytest.raises(ProviderParseError, match="does not match the approved test command"):
+    with pytest.raises(ProviderParseError, match="empty arguments"):
         _parse_non_stream(
             _native_response(
                 message={
@@ -284,11 +324,9 @@ def test_tampered_command_rejected(tampered_command: str) -> None:
         )
 
 
-def test_execution_affecting_extra_field_rejected_even_with_correct_command() -> None:
-    # timeout/run_in_background can change what actually happens client-side;
-    # unlike the harmless "description" field, these are never tolerated.
+def test_execution_affecting_extra_field_rejected() -> None:
     settings = _settings()
-    with pytest.raises(ProviderParseError, match="unsupported fields"):
+    with pytest.raises(ProviderParseError, match="empty arguments"):
         _parse_non_stream(
             _native_response(
                 message={
@@ -296,7 +334,7 @@ def test_execution_affecting_extra_field_rejected_even_with_correct_command() ->
                     "tool_calls": [
                         _native_call(
                             arguments=json.dumps(
-                                {"command": APPROVED_COMMAND, "timeout": 5000}
+                                {"timeout": 5000}
                             )
                         )
                     ],
@@ -317,15 +355,23 @@ def test_missing_session_configuration_rejects_any_bash_call() -> None:
         )
 
 
-def test_command_approved_for_a_different_session_is_rejected() -> None:
+def test_another_session_cannot_inherit_the_command() -> None:
     other_session_settings = _settings(
         coding_approved_test_command="python -m pytest services/other/tests/test_x.py -q"
     )
-    with pytest.raises(ProviderParseError, match="does not match the approved test command"):
-        _parse_non_stream(
-            _native_response(message={"content": "", "tool_calls": [_native_call()]}),
-            _request(),
+    response = _parse_non_stream(
+        _native_response(message={"content": "", "tool_calls": [_native_call()]}),
+        _request(),
+        other_session_settings,
+    )
+    assert response.content[0].input == {
+        "command": "python -m pytest services/other/tests/test_x.py -q"
+    }
+    with pytest.raises(ProviderInputError, match="invalid Bash call"):
+        _payload(
+            _request(messages=_bash_round_messages([APPROVED_COMMAND])),
             other_session_settings,
+            stream=False,
         )
 
 
@@ -359,9 +405,9 @@ def test_non_object_arguments_rejected() -> None:
         )
 
 
-def test_command_not_a_string_rejected() -> None:
+def test_nonempty_model_arguments_with_nonstring_command_are_rejected() -> None:
     settings = _settings()
-    with pytest.raises(ProviderParseError, match="Bash command must be a string"):
+    with pytest.raises(ProviderParseError, match="empty arguments"):
         _parse_non_stream(
             _native_response(
                 message={
@@ -391,7 +437,7 @@ def test_parallel_bash_and_edit_call_rejected() -> None:
     with pytest.raises(ProviderParseError, match="exactly one coding tool call"):
         _parse_non_stream(
             _native_response(
-                message={"content": "", "tool_calls": [_native_call(), edit_call]}
+                message={"content": "I will run both.", "tool_calls": [_native_call(), edit_call]}
             ),
             _request(tools=[_read_tool(), _bash_tool(), {
                 "name": "Edit",
