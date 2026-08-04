@@ -21,9 +21,11 @@ from app.providers.llama_server_coding import (
     _completed_test_invocations,
     _parse_non_stream,
     _payload,
+    _shell_transport_command,
 )
 
 APPROVED_COMMAND = "python -m pytest services/ai-gateway/tests/test_specific_file.py -q"
+APPROVED_COMMAND_TRANSPORT = _shell_transport_command(APPROVED_COMMAND)
 
 
 def _settings(**changes: Any) -> Settings:
@@ -94,6 +96,9 @@ def _request(
 
 
 def _bash_round_messages(commands: list[str]) -> list[dict[str, Any]]:
+    # Mirrors what a real transcript replay contains: the gateway only ever
+    # stores/re-validates the shell-transport-wrapped form (see
+    # _injected_approved_test_check), never the bare approved command text.
     messages: list[dict[str, Any]] = [{"role": "user", "content": "Begin."}]
     for index, command in enumerate(commands):
         tool_id = f"bash_call_{index}"
@@ -106,7 +111,7 @@ def _bash_round_messages(commands: list[str]) -> list[dict[str, Any]]:
                             "type": "tool_use",
                             "id": tool_id,
                             "name": "Bash",
-                            "input": {"command": command},
+                            "input": {"command": _shell_transport_command(command)},
                         }
                     ],
                 },
@@ -195,7 +200,7 @@ def test_empty_model_arguments_inject_the_exact_trusted_command() -> None:
     )
     assert response.stop_reason == "tool_use"
     assert response.content[0].name == "Bash"
-    assert response.content[0].input == {"command": APPROVED_COMMAND}
+    assert response.content[0].input == {"command": APPROVED_COMMAND_TRANSPORT}
     assert response.content[0].id == "native_bash_1"
 
 
@@ -209,7 +214,7 @@ def test_second_empty_request_injects_the_identical_trusted_command() -> None:
         request,
         settings,
     )
-    assert response.content[0].input == {"command": APPROVED_COMMAND}
+    assert response.content[0].input == {"command": APPROVED_COMMAND_TRANSPORT}
 
 
 def test_model_history_redacts_the_injected_command() -> None:
@@ -239,7 +244,7 @@ def test_one_valid_native_call_with_narration_is_accepted_and_nonexecutable() ->
         settings,
     )
     assert len(response.content) == 1
-    assert response.content[0].input == {"command": APPROVED_COMMAND}
+    assert response.content[0].input == {"command": APPROVED_COMMAND_TRANSPORT}
 
 
 def test_invalid_native_call_with_narration_is_rejected() -> None:
@@ -356,17 +361,14 @@ def test_missing_session_configuration_rejects_any_bash_call() -> None:
 
 
 def test_another_session_cannot_inherit_the_command() -> None:
-    other_session_settings = _settings(
-        coding_approved_test_command="python -m pytest services/other/tests/test_x.py -q"
-    )
+    other_command = "python -m pytest services/other/tests/test_x.py -q"
+    other_session_settings = _settings(coding_approved_test_command=other_command)
     response = _parse_non_stream(
         _native_response(message={"content": "", "tool_calls": [_native_call()]}),
         _request(),
         other_session_settings,
     )
-    assert response.content[0].input == {
-        "command": "python -m pytest services/other/tests/test_x.py -q"
-    }
+    assert response.content[0].input == {"command": _shell_transport_command(other_command)}
     with pytest.raises(ProviderInputError, match="invalid Bash call"):
         _payload(
             _request(messages=_bash_round_messages([APPROVED_COMMAND])),
@@ -590,7 +592,7 @@ def test_failing_test_result_is_forwarded_unmodified_not_hidden() -> None:
                     "type": "tool_use",
                     "id": tool_id,
                     "name": "Bash",
-                    "input": {"command": APPROVED_COMMAND},
+                    "input": {"command": APPROVED_COMMAND_TRANSPORT},
                 }
             ],
         },
@@ -621,3 +623,100 @@ def test_no_fallback_when_tools_disabled_entirely() -> None:
     settings = _settings(coding_llama_tools_enabled=False)
     with pytest.raises(ProviderInputError, match="not supported"):
         _payload(_request(), settings, stream=False)
+
+
+# --- shell transport wrapping (Windows backslash / space / quote safety) --
+#
+# A live qualification proved that Claude Code's Bash tool parses `command`
+# as POSIX shell syntax (observed: Git for Windows' bash.exe). An unquoted
+# Windows path is corrupted by bash's own backslash-escape handling before
+# python.exe is ever reached -- this happened even though the gateway had
+# injected the exact, unmodified approved command. _shell_transport_command
+# fixes this by delegating the untouched command to native cmd.exe via a
+# single POSIX-single-quoted argument, verified directly against the actual
+# bash.exe/cmd.exe pair on the target host.
+
+
+def test_transport_preserves_windows_backslash_paths() -> None:
+    command = (
+        r"C:\Users\nicki\Projects\life-harness\services\ai-gateway\.venv"
+        r"\Scripts\python.exe -m pytest services/ai-gateway/tests/test_dogfood_math.py -q"
+    )
+    wrapped = _shell_transport_command(command)
+    assert wrapped == f"cmd.exe //c '{command}'"
+    # No backslash is ever touched -- this is a pure quote-wrap, not a
+    # lossy global backslash replacement.
+    assert wrapped.count("\\") == command.count("\\")
+
+
+def test_transport_preserves_spaces_in_paths() -> None:
+    command = (
+        r'"C:\Program Files\Python312\python.exe" -m pytest '
+        r'"tests/has spaces/test_x.py" -q'
+    )
+    wrapped = _shell_transport_command(command)
+    assert wrapped == f"cmd.exe //c '{command}'"
+
+
+def test_transport_preserves_quoted_arguments_and_flags() -> None:
+    command = (
+        r'C:\tools\python.exe -m pytest services/ai-gateway/tests/test_x.py '
+        r'-k "not slow" --maxfail=1 -q'
+    )
+    wrapped = _shell_transport_command(command)
+    assert wrapped == f"cmd.exe //c '{command}'"
+
+
+def test_transport_preserves_relative_pytest_target_paths() -> None:
+    command = "python -m pytest services/ai-gateway/tests/test_specific_file.py -q"
+    wrapped = _shell_transport_command(command)
+    assert wrapped == (
+        "cmd.exe //c 'python -m pytest "
+        "services/ai-gateway/tests/test_specific_file.py -q'"
+    )
+
+
+def test_transport_escapes_an_embedded_single_quote() -> None:
+    command = "echo it's a test"
+    wrapped = _shell_transport_command(command)
+    assert wrapped == "cmd.exe //c 'echo it'\\''s a test'"
+
+
+def test_transport_form_is_deterministic() -> None:
+    assert _shell_transport_command(APPROVED_COMMAND) == _shell_transport_command(
+        APPROVED_COMMAND
+    )
+
+
+def test_repeated_invocation_injects_the_same_transport_command_both_times() -> None:
+    settings = _settings()
+    first = _parse_non_stream(
+        _native_response(message={"content": "", "tool_calls": [_native_call()]}),
+        _request(),
+        settings,
+    )
+    request = _request(messages=_bash_round_messages([APPROVED_COMMAND]))
+    second = _parse_non_stream(
+        _native_response(
+            message={"content": "", "tool_calls": [_native_call(tool_id="native_bash_2")]}
+        ),
+        request,
+        settings,
+    )
+    assert first.content[0].input == second.content[0].input == {
+        "command": APPROVED_COMMAND_TRANSPORT
+    }
+
+
+def test_configured_approved_command_in_settings_is_never_mutated_by_wrapping() -> None:
+    # The controller-owned Settings value (what launcher evidence such as
+    # session-config.json records) stays exactly what the operator
+    # configured; only the injected tool_use argument is ever transformed.
+    settings = _settings()
+    _parse_non_stream(
+        _native_response(message={"content": "", "tool_calls": [_native_call()]}),
+        _request(),
+        settings,
+    )
+    assert settings.coding_approved_test_command == APPROVED_COMMAND
+    assert settings.coding_approved_test_command != APPROVED_COMMAND_TRANSPORT

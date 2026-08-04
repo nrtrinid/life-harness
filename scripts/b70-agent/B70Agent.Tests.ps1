@@ -136,6 +136,28 @@ Describe 'ConvertTo-B70AllowedToolsArgument' {
     }
 }
 
+Describe 'ConvertTo-B70ShellTransportCommand mirrors the Python-side wrapper exactly' {
+    It 'wraps a Windows backslash path unchanged inside cmd.exe //c' {
+        $command = 'C:\Users\nicki\Projects\life-harness\services\ai-gateway\.venv\Scripts\python.exe -m pytest services/ai-gateway/tests/test_dogfood_math.py -q'
+        $result = ConvertTo-B70ShellTransportCommand -ApprovedTestCommand $command
+        $result | Should Be "cmd.exe //c '$command'"
+    }
+    It 'escapes an embedded single quote with the standard POSIX idiom' {
+        $result = ConvertTo-B70ShellTransportCommand -ApprovedTestCommand "echo it's a test"
+        $result | Should Be "cmd.exe //c 'echo it'\''s a test'"
+    }
+    It 'the --allowedTools scope built from the wrapped command matches what the gateway actually injects' {
+        # This is the exact regression a live qualification found: the
+        # client-side --allowedTools scope must describe the same command
+        # text Claude Code will actually receive, or its own permission
+        # layer denies every correctly-injected approved-test call.
+        $command = 'python -m pytest services/ai-gateway/tests/test_specific_file.py -q'
+        $wrapped = ConvertTo-B70ShellTransportCommand -ApprovedTestCommand $command
+        $result = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $wrapped
+        $result | Should Be "Read,Edit,Bash(cmd.exe //c '$command')"
+    }
+}
+
 Describe 'New-B70ScheduledTaskLauncher and Remove-B70ScheduledTaskLauncher process/task ownership' {
     It 'creates and runs exactly the named task, and reports the newest matching process' {
         Mock Invoke-B70Schtasks {} -ModuleName B70Agent
@@ -164,8 +186,9 @@ Describe 'New-B70ScheduledTaskLauncher and Remove-B70ScheduledTaskLauncher proce
     It 'stops only the exact PID and task name it was given, nothing else' {
         Mock Invoke-B70Taskkill {} -ModuleName B70Agent
         Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { [pscustomobject]@{ Id = 9999; ProcessName = 'python' } } -ModuleName B70Agent
 
-        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_only_this_one' -ProcessId 9999
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_only_this_one' -ProcessId 9999 -ExpectedProcessName 'python'
 
         Assert-MockCalled Invoke-B70Taskkill -ModuleName B70Agent -Scope It -ParameterFilter {
             ($Arguments -join ' ') -match '9999'
@@ -186,6 +209,148 @@ Describe 'New-B70ScheduledTaskLauncher and Remove-B70ScheduledTaskLauncher proce
 
         Assert-MockCalled Invoke-B70Taskkill -ModuleName B70Agent -Scope It -Times 0
         Assert-MockCalled Invoke-B70Schtasks -ModuleName B70Agent -Scope It -Times 1
+    }
+
+    It 'does not kill a PID that no longer identifies any live process (stale or reused)' {
+        # Guards the exact defect a live qualification found: a recorded PID
+        # (from CIM image-name matching) that no longer belongs to the
+        # intended service must never be blindly killed.
+        Mock Invoke-B70Taskkill {} -ModuleName B70Agent
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { $null } -ModuleName B70Agent
+
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_stale' -ProcessId 12345 -ExpectedProcessName 'python'
+
+        Assert-MockCalled Invoke-B70Taskkill -ModuleName B70Agent -Scope It -Times 0
+        # The scheduled task registration is still removed regardless.
+        Assert-MockCalled Invoke-B70Schtasks -ModuleName B70Agent -Scope It -Times 1
+    }
+
+    It 'does not kill a live process whose name does not match ExpectedProcessName (PID reused by something unrelated)' {
+        Mock Invoke-B70Taskkill {} -ModuleName B70Agent
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { [pscustomobject]@{ Id = 12345; ProcessName = 'notepad' } } -ModuleName B70Agent
+
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_reused' -ProcessId 12345 -ExpectedProcessName 'python'
+
+        Assert-MockCalled Invoke-B70Taskkill -ModuleName B70Agent -Scope It -Times 0
+    }
+
+    It 'kills without an ownership check when no ExpectedProcessName is supplied (backward-compatible default)' {
+        Mock Invoke-B70Taskkill {} -ModuleName B70Agent
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'llama-server' } } -ModuleName B70Agent
+
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_no_expected_name' -ProcessId 4242
+
+        Assert-MockCalled Invoke-B70Taskkill -ModuleName B70Agent -Scope It -Times 1
+    }
+
+    It 'removes the session PID handoff file during cleanup' {
+        Mock Invoke-B70Taskkill {} -ModuleName B70Agent
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { [pscustomobject]@{ Id = 5555; ProcessName = 'python' } } -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-cleanup-pidfile-" + [guid]::NewGuid().ToString('N') + '.pid')
+        '5555' | Set-Content -LiteralPath $pidFile -Encoding ascii -NoNewline
+
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_cleanup' -ProcessId 5555 -ExpectedProcessName 'python' -PidFilePath $pidFile
+
+        Test-Path -LiteralPath $pidFile | Should Be $false
+    }
+
+    It 'removing the PID handoff file does not depend on the process still being alive' {
+        Mock Invoke-B70Taskkill {} -ModuleName B70Agent
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Get-Process { $null } -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-cleanup-pidfile-gone-" + [guid]::NewGuid().ToString('N') + '.pid')
+        '5555' | Set-Content -LiteralPath $pidFile -Encoding ascii -NoNewline
+
+        Remove-B70ScheduledTaskLauncher -TaskName 'b70agent_cleanup_gone' -ProcessId 5555 -ExpectedProcessName 'python' -PidFilePath $pidFile
+
+        Test-Path -LiteralPath $pidFile | Should Be $false
+    }
+}
+
+Describe 'New-B70ScheduledTaskLauncher PID handoff file (deterministic child-PID capture)' {
+    It 'reads the real service PID from a session-owned handoff file, not image-name matching' {
+        # Simulates the real flow: the generated wrapper (invoked by
+        # schtasks /run) is what writes the PID file, *after* launch --
+        # never pre-seeded, since New-B70ScheduledTaskLauncher deliberately
+        # clears any pre-existing file first (see the "stale pre-existing
+        # PID file" test below).
+        $global:pidHandoffFixturePath = Join-Path $env:TEMP ("b70agent-pidfile-" + [guid]::NewGuid().ToString('N') + '.pid')
+        if (Test-Path -LiteralPath $global:pidHandoffFixturePath) { Remove-Item -LiteralPath $global:pidHandoffFixturePath -Force }
+        Mock Invoke-B70Schtasks {
+            param($Arguments)
+            if ($Arguments -contains '/run') {
+                '54321' | Set-Content -LiteralPath $global:pidHandoffFixturePath -Encoding ascii -NoNewline
+            }
+        } -ModuleName B70Agent
+        Mock Get-Process { [pscustomobject]@{ Id = 54321; ProcessName = 'python' } } -ModuleName B70Agent
+        try {
+            $result = New-B70ScheduledTaskLauncher -TaskName 'b70agent_test_pidfile' -CommandPath 'C:\x\launch.cmd' -PidFilePath $global:pidHandoffFixturePath -WaitSeconds 2
+            $result.Started | Should Be $true
+            $result.ProcessId | Should Be 54321
+        } finally {
+            Remove-Item -LiteralPath $global:pidHandoffFixturePath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'clears any stale pre-existing PID file before starting a new session' {
+        # A leftover file from an earlier, unrelated session must never be
+        # trusted for this one -- this is what "session-bound" means.
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Start-Sleep {} -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-stale-preexisting-" + [guid]::NewGuid().ToString('N') + '.pid')
+        '111111' | Set-Content -LiteralPath $pidFile -Encoding ascii -NoNewline
+        try {
+            # Nothing rewrites the file in this scenario (schtasks is a
+            # no-op mock) -- if the stale value were trusted, ProcessId
+            # would come back 111111. It must not.
+            $result = New-B70ScheduledTaskLauncher -TaskName 'b70agent_test_fresh' -CommandPath 'C:\x\launch.cmd' -PidFilePath $pidFile -WaitSeconds 1
+            $result.Started | Should Be $false
+            $result.ProcessId | Should Not Be 111111
+        } finally {
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'reports not-started when the PID file never appears (startup failure)' {
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Start-Sleep {} -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-missing-pidfile-" + [guid]::NewGuid().ToString('N') + '.pid')
+        if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force }
+
+        $result = New-B70ScheduledTaskLauncher -TaskName 'b70agent_test_missing_pidfile' -CommandPath 'C:\x\launch.cmd' -PidFilePath $pidFile -WaitSeconds 1
+        $result.Started | Should Be $false
+        $result.ProcessId | Should Be $null
+    }
+
+    It 'reports not-started when the PID file contains malformed content' {
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Start-Sleep {} -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-malformed-pidfile-" + [guid]::NewGuid().ToString('N') + '.pid')
+        'not-a-pid' | Set-Content -LiteralPath $pidFile -Encoding ascii -NoNewline
+        try {
+            $result = New-B70ScheduledTaskLauncher -TaskName 'b70agent_test_malformed_pidfile' -CommandPath 'C:\x\launch.cmd' -PidFilePath $pidFile -WaitSeconds 1
+            $result.Started | Should Be $false
+        } finally {
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'does not accept a PID-file entry whose process is not actually running' {
+        Mock Invoke-B70Schtasks {} -ModuleName B70Agent
+        Mock Start-Sleep {} -ModuleName B70Agent
+        Mock Get-Process { $null } -ModuleName B70Agent
+        $pidFile = Join-Path $env:TEMP ("b70agent-dead-pid-" + [guid]::NewGuid().ToString('N') + '.pid')
+        '424242' | Set-Content -LiteralPath $pidFile -Encoding ascii -NoNewline
+        try {
+            $result = New-B70ScheduledTaskLauncher -TaskName 'b70agent_test_dead_pid' -CommandPath 'C:\x\launch.cmd' -PidFilePath $pidFile -WaitSeconds 1
+            $result.Started | Should Be $false
+        } finally {
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

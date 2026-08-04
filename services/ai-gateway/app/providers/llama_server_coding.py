@@ -313,6 +313,38 @@ def _approved_test_request_check(arguments: Any) -> tuple[bool, str]:
     return True, "ok"
 
 
+def _shell_transport_command(approved: str) -> str:
+    """Wrap the approved command so it survives Claude Code's Bash tool.
+
+    Claude Code executes the `command` string via a POSIX-style bash on
+    Windows (observed: Git for Windows' bash.exe), which parses it as shell
+    syntax. An unquoted Windows path such as ``C:\\Users\\nicki\\...``
+    is corrupted by bash's own backslash-escape handling before the
+    executable is ever reached, independent of anything ai-gateway does.
+
+    Rather than rewrite the approved command's own syntax (lossy: it would
+    have to guess which whitespace-separated tokens are paths, and could not
+    safely handle already-quoted arguments), delegate the entire, byte-for-
+    byte untouched command to native cmd.exe, which parses backslash paths
+    correctly. The command is passed to cmd.exe as a single POSIX-single-
+    quoted argument, which bash reproduces literally (single quotes disable
+    all escape processing), and cmd.exe then parses with its own rules.
+
+    ``//c`` (doubled leading slash) is required, not ``/c``: Git Bash/MSYS
+    auto-converts a bare ``/c``-shaped argument into a Windows path (its
+    POSIX-path-conversion heuristic) before exec'ing a native binary, which
+    silently turns the switch into a garbage argument. The doubled slash is
+    MSYS's own documented escape to suppress that conversion. Verified
+    directly against the actual bash.exe/cmd.exe on the target host.
+
+    Embedded single quotes in the approved command (if any) are escaped with
+    the standard POSIX idiom (close the quote, emit an escaped quote, reopen
+    it) so they still reach cmd.exe as literal characters.
+    """
+    escaped = approved.replace("'", "'\\''")
+    return f"cmd.exe //c '{escaped}'"
+
+
 def _injected_approved_test_check(arguments: Any, settings: Settings) -> tuple[bool, str]:
     """Validate the gateway-injected Bash input stored in a transcript."""
     approved = settings.coding_approved_test_command
@@ -320,7 +352,7 @@ def _injected_approved_test_check(arguments: Any, settings: Settings) -> tuple[b
         return False, "the Bash tool is not configured for this session"
     if not isinstance(arguments, dict):
         return False, "Bash arguments must be an object"
-    if arguments != {"command": approved}:
+    if arguments != {"command": _shell_transport_command(approved)}:
         return False, "Bash transcript input does not match the injected approved test command"
     return True, "ok"
 
@@ -499,8 +531,12 @@ def _parse_tool_call(
             )
         # Claude Code still owns the actual Bash executor. Its native tool
         # schema requires a command, so only this gateway turns the empty,
-        # model-facing capability request into the session-trusted command.
-        arguments = {"command": settings.coding_approved_test_command}
+        # model-facing capability request into the session-trusted command,
+        # wrapped for safe delivery through Claude Code's Bash execution
+        # environment (see _shell_transport_command).
+        arguments = {
+            "command": _shell_transport_command(settings.coding_approved_test_command)
+        }
 
     try:
         result = finalize_semantic_result(

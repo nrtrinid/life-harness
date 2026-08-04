@@ -102,6 +102,14 @@ function ConvertTo-B70AllowedToolsArgument {
         Code's own Bash(<command>) permission syntax when one is supplied —
         a client-side layer on top of, never instead of, ai-gateway's own
         exact-match enforcement.
+    .DESCRIPTION
+        The caller must pass the same command TEXT that will actually reach
+        Claude Code's Bash tool — i.e. the shell-transport-wrapped form (see
+        ConvertTo-B70ShellTransportCommand), not the bare approved command.
+        Claude Code's own permission check compares the literal `command`
+        string it receives against this scope; passing the unwrapped form
+        here causes every (correctly wrapped) approved-test call to be
+        denied client-side before it ever reaches a shell.
     #>
     param([string]$ApprovedTestCommand)
     $tools = @('Read', 'Edit')
@@ -109,6 +117,21 @@ function ConvertTo-B70AllowedToolsArgument {
         $tools += "Bash($ApprovedTestCommand)"
     }
     return ($tools -join ',')
+}
+
+function ConvertTo-B70ShellTransportCommand {
+    <#
+    .SYNOPSIS
+        Mirrors the Python-side _shell_transport_command exactly (see
+        services/ai-gateway/app/providers/llama_server_coding.py) so the
+        client-side --allowedTools scope matches what the gateway actually
+        injects. The gateway remains the sole authoritative source of the
+        real injected command text; this exists only to keep Claude Code's
+        own permission layer in sync with it, not to duplicate ownership.
+    #>
+    param([Parameter(Mandatory)][string]$ApprovedTestCommand)
+    $escaped = $ApprovedTestCommand -replace "'", "'\''"
+    return "cmd.exe //c '$escaped'"
 }
 
 # --- process/service orchestration (thin, mockable) -----------------------
@@ -187,27 +210,59 @@ function New-B70ScheduledTaskLauncher {
         this SSH session's Job Object (the proven pattern from the B70 text-
         lane and minimum-tool-loop evidence). Returns task name + resulting
         PID once the process is observed.
+    .DESCRIPTION
+        Two PID-discovery modes:
+          - -PidFilePath supplied: the launched wrapper is required to write
+            the real service PID to this file itself (a deterministic,
+            session-bound handoff). Required whenever -ProcessImageName would
+            be ambiguous — e.g. 'python.exe', which is not unique to this
+            launcher's own services on this host. A live qualification run
+            observed the previous image-name-matching approach record an
+            unrelated/transient python.exe PID for ai-gateway and ACGW,
+            leaving the real uvicorn workers and their ports orphaned after
+            cleanup tried to kill the wrong PID.
+          - -PidFilePath omitted, -ProcessImageName supplied: preserved
+            fallback (image-name matching via CIM), kept only for the
+            llama-server call site, whose image name is unique enough on
+            this host that this has never misfired.
     #>
     param(
         [Parameter(Mandatory)][string]$TaskName,
         [Parameter(Mandatory)][string]$CommandPath,
-        [Parameter(Mandatory)][string]$ProcessImageName,
+        [string]$ProcessImageName,
+        [string]$PidFilePath,
         [int]$WaitSeconds = 15
     )
+    if ($PidFilePath -and (Test-Path -LiteralPath $PidFilePath)) {
+        Remove-Item -LiteralPath $PidFilePath -Force -ErrorAction SilentlyContinue
+    }
     Invoke-B70Schtasks -Arguments @('/create', '/tn', $TaskName, '/tr', "`"$CommandPath`"", '/sc', 'once', '/st', '23:59', '/f')
     Invoke-B70Schtasks -Arguments @('/run', '/tn', $TaskName)
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
-    $proc = $null
+    $foundPid = $null
     while ((Get-Date) -lt $deadline) {
-        $proc = Get-CimInstance Win32_Process -Filter "Name='$ProcessImageName'" -ErrorAction SilentlyContinue |
-            Sort-Object CreationDate -Descending | Select-Object -First 1
-        if ($proc) { break }
-        Start-Sleep -Milliseconds 500
+        if ($PidFilePath) {
+            if (Test-Path -LiteralPath $PidFilePath) {
+                $raw = Get-Content -LiteralPath $PidFilePath -Raw -ErrorAction SilentlyContinue
+                if ($raw -and $raw.Trim() -match '^\d+$') {
+                    $candidate = [int]$raw.Trim()
+                    if (Get-Process -Id $candidate -ErrorAction SilentlyContinue) {
+                        $foundPid = $candidate
+                        break
+                    }
+                }
+            }
+        } else {
+            $proc = Get-CimInstance Win32_Process -Filter "Name='$ProcessImageName'" -ErrorAction SilentlyContinue |
+                Sort-Object CreationDate -Descending | Select-Object -First 1
+            if ($proc) { $foundPid = $proc.ProcessId; break }
+        }
+        Start-Sleep -Milliseconds 250
     }
     return [pscustomobject]@{
         TaskName = $TaskName
-        ProcessId = if ($proc) { $proc.ProcessId } else { $null }
-        Started = [bool]$proc
+        ProcessId = $foundPid
+        Started = [bool]$foundPid
     }
 }
 
@@ -216,15 +271,33 @@ function Remove-B70ScheduledTaskLauncher {
     .SYNOPSIS
         Stop exactly the PID and Scheduled Task this launcher created for one
         service. Never touches any other process or task by name or PID.
+    .DESCRIPTION
+        When -ExpectedProcessName is supplied, the recorded PID is only
+        terminated if it still identifies a live process with that image
+        name (Get-Process's short form, e.g. 'python', not 'python.exe').
+        This guards against a stale or PID-reused recorded value — if the
+        service already exited and the OS reassigned that PID to an
+        unrelated process, this launcher must not kill it. A missing or
+        mismatched PID is treated as "already gone": safe, not an error.
+        When -PidFilePath is supplied, the handoff file is removed as part
+        of session cleanup regardless of process outcome.
     #>
     param(
         [Parameter(Mandatory)][string]$TaskName,
-        [int]$ProcessId
+        [int]$ProcessId,
+        [string]$ExpectedProcessName,
+        [string]$PidFilePath
     )
     if ($ProcessId) {
-        try { Invoke-B70Taskkill -Arguments @('/PID', "$ProcessId", '/F') } catch {}
+        $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($proc -and (-not $ExpectedProcessName -or $proc.ProcessName -eq $ExpectedProcessName)) {
+            try { Invoke-B70Taskkill -Arguments @('/PID', "$ProcessId", '/T', '/F') } catch {}
+        }
     }
     try { Invoke-B70Schtasks -Arguments @('/delete', '/tn', $TaskName, '/f') } catch {}
+    if ($PidFilePath -and (Test-Path -LiteralPath $PidFilePath)) {
+        try { Remove-Item -LiteralPath $PidFilePath -Force } catch {}
+    }
 }
 
 function Wait-B70Health {
@@ -249,6 +322,7 @@ Export-ModuleMember -Function `
     Resolve-B70ApprovedWorktree, `
     Test-B70CleanWorktree, `
     ConvertTo-B70AllowedToolsArgument, `
+    ConvertTo-B70ShellTransportCommand, `
     Get-B70GitWorktreeInfo, `
     Get-B70GitState, `
     Invoke-B70Schtasks, `

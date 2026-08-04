@@ -107,7 +107,7 @@ llama-server.exe -m "$ModelPath" --alias $LlamaAlias --host 127.0.0.1 --port 813
             Write-Classification 'service_start_failed_llama_server'
             exit 1
         }
-        $startedTasks.Add(@{ Name = "b70agent_qwen_$timestamp"; ProcessId = $launched.ProcessId; Service = 'llama-server' })
+        $startedTasks.Add(@{ Name = "b70agent_qwen_$timestamp"; ProcessId = $launched.ProcessId; Service = 'llama-server'; ExpectedProcessName = 'llama-server'; PidFile = $null })
         $llamaStartedByUs = $true
         if (-not (Wait-B70Health -Url 'http://127.0.0.1:8132/health' -TimeoutSeconds 90)) {
             Write-Classification 'service_health_failed_llama_server'
@@ -129,12 +129,22 @@ llama-server.exe -m "$ModelPath" --alias $LlamaAlias --host 127.0.0.1 --port 813
     }
 
     $aiGatewayCmd = Join-Path $sessionDir 'launch-ai-gateway.cmd'
+    $aiGatewayPidFile = Join-Path $sessionDir 'ai-gateway.pid'
+    $aiGatewayStdout = Join-Path $sessionDir 'ai-gateway.stdout.log'
+    $aiGatewayStderr = Join-Path $sessionDir 'ai-gateway.stderr.log'
     $toolsEnabledLine = 'set "SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA=1"'
     $approvedCommandLine = ''
     if (-not [string]::IsNullOrWhiteSpace($ApprovedTestCommand)) {
         $escaped = $ApprovedTestCommand -replace '"', '""'
         $approvedCommandLine = "set `"SCOUT_CODING_APPROVED_TEST_COMMAND=$escaped`""
     }
+    # The service is started via PowerShell's Start-Process (not a direct
+    # cmd.exe invocation) so this wrapper can capture the *real* uvicorn
+    # worker PID and hand it off through a session-scoped file immediately —
+    # deterministic, unlike matching 'python.exe' by name/recency, which is
+    # ambiguous on this host (see New-B70ScheduledTaskLauncher). Wait-Process
+    # keeps this Scheduled Task's own process alive for the service's
+    # lifetime, preserving the original job-object-survival behavior.
     @"
 @echo off
 setlocal
@@ -148,21 +158,26 @@ $toolsEnabledLine
 set "SCOUT_CODING_MAX_TOOL_TURNS=$MaxTurns"
 set "SCOUT_CODING_MAX_TEST_INVOCATIONS=$MaxTestInvocations"
 $approvedCommandLine
-"$CanonicalVenvPython" -m uvicorn app.main:app --host 127.0.0.1 --port 8111 --log-level info 1>>"$sessionDir\ai-gateway.stdout.log" 2>>"$sessionDir\ai-gateway.stderr.log"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "`$p = Start-Process -FilePath '$CanonicalVenvPython' -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8111','--log-level','info') -WorkingDirectory '$worktreePath\services\ai-gateway' -RedirectStandardOutput '$aiGatewayStdout' -RedirectStandardError '$aiGatewayStderr' -PassThru -WindowStyle Hidden; Set-Content -LiteralPath '$aiGatewayPidFile' -Value `$p.Id -Encoding ascii -NoNewline; Wait-Process -Id `$p.Id"
 "@ | Set-Content -Path $aiGatewayCmd -Encoding ASCII
-    $aiLaunch = New-B70ScheduledTaskLauncher -TaskName "b70agent_aigw_$timestamp" -CommandPath $aiGatewayCmd -ProcessImageName 'python.exe' -WaitSeconds 15
+    $aiLaunch = New-B70ScheduledTaskLauncher -TaskName "b70agent_aigw_$timestamp" -CommandPath $aiGatewayCmd -PidFilePath $aiGatewayPidFile -WaitSeconds 15
     if (-not $aiLaunch.Started) {
         Write-Classification 'service_start_failed_ai_gateway'
         exit 1
     }
-    $startedTasks.Add(@{ Name = "b70agent_aigw_$timestamp"; ProcessId = $aiLaunch.ProcessId; Service = 'ai-gateway' })
+    $startedTasks.Add(@{ Name = "b70agent_aigw_$timestamp"; ProcessId = $aiLaunch.ProcessId; Service = 'ai-gateway'; ExpectedProcessName = 'python'; PidFile = $aiGatewayPidFile })
     if (-not (Wait-B70Health -Url 'http://127.0.0.1:8111/health' -TimeoutSeconds 30)) {
         Write-Classification 'service_health_failed_ai_gateway'
         exit 1
     }
 
     $acgwCmd = Join-Path $sessionDir 'launch-acgw.cmd'
+    $acgwPidFile = Join-Path $sessionDir 'acgw.pid'
+    $acgwStdout = Join-Path $sessionDir 'acgw.stdout.log'
+    $acgwStderr = Join-Path $sessionDir 'acgw.stderr.log'
     $streamToolsLine = if ([string]::IsNullOrWhiteSpace($ApprovedTestCommand)) { '' } else { 'set "ACGW_ENABLE_LOCAL_CODING_STREAM_TOOLS=1"' }
+    # See the ai-gateway block above for why this uses Start-Process + a
+    # PID-file handoff instead of a direct cmd.exe invocation.
     @"
 @echo off
 setlocal
@@ -173,14 +188,14 @@ $streamToolsLine
 set "ACGW_LOCAL_CODING_BASE_URL=http://127.0.0.1:8111"
 set "ACGW_AUTH_TOKEN=b70-agent-session-$timestamp"
 set "ACGW_ENABLE_REAL=0"
-"$CanonicalVenvPython" -m uvicorn app.main:app --host 127.0.0.1 --port 8131 --log-level info 1>>"$sessionDir\acgw.stdout.log" 2>>"$sessionDir\acgw.stderr.log"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "`$p = Start-Process -FilePath '$CanonicalVenvPython' -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8131','--log-level','info') -WorkingDirectory '$worktreePath\services\anthropic-compat-gateway' -RedirectStandardOutput '$acgwStdout' -RedirectStandardError '$acgwStderr' -PassThru -WindowStyle Hidden; Set-Content -LiteralPath '$acgwPidFile' -Value `$p.Id -Encoding ascii -NoNewline; Wait-Process -Id `$p.Id"
 "@ | Set-Content -Path $acgwCmd -Encoding ASCII
-    $acgwLaunch = New-B70ScheduledTaskLauncher -TaskName "b70agent_acgw_$timestamp" -CommandPath $acgwCmd -ProcessImageName 'python.exe' -WaitSeconds 15
+    $acgwLaunch = New-B70ScheduledTaskLauncher -TaskName "b70agent_acgw_$timestamp" -CommandPath $acgwCmd -PidFilePath $acgwPidFile -WaitSeconds 15
     if (-not $acgwLaunch.Started) {
         Write-Classification 'service_start_failed_acgw'
         exit 1
     }
-    $startedTasks.Add(@{ Name = "b70agent_acgw_$timestamp"; ProcessId = $acgwLaunch.ProcessId; Service = 'acgw' })
+    $startedTasks.Add(@{ Name = "b70agent_acgw_$timestamp"; ProcessId = $acgwLaunch.ProcessId; Service = 'acgw'; ExpectedProcessName = 'python'; PidFile = $acgwPidFile })
     if (-not (Wait-B70Health -Url 'http://127.0.0.1:8131/health' -TimeoutSeconds 30)) {
         Write-Classification 'service_health_failed_acgw'
         exit 1
@@ -194,7 +209,16 @@ set "ACGW_ENABLE_REAL=0"
     $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = '2048'
     $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
 
-    $allowedTools = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $ApprovedTestCommand
+    # Claude Code's own client-side scope must match the command TEXT it
+    # will actually receive from the gateway (the shell-transport-wrapped
+    # form), not the bare approved command -- otherwise its own permission
+    # layer denies every correctly-injected call before it reaches a shell.
+    $allowedToolsCommand = if ([string]::IsNullOrWhiteSpace($ApprovedTestCommand)) {
+        $ApprovedTestCommand
+    } else {
+        ConvertTo-B70ShellTransportCommand -ApprovedTestCommand $ApprovedTestCommand
+    }
+    $allowedTools = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $allowedToolsCommand
     Push-Location $worktreePath
     try {
         if ($Prompt) {
@@ -245,7 +269,8 @@ set "ACGW_ENABLE_REAL=0"
 } finally {
     # 17. Cleanup: stop only what this launcher started ----------------------
     foreach ($task in $startedTasks) {
-        Remove-B70ScheduledTaskLauncher -TaskName $task.Name -ProcessId $task.ProcessId
+        Remove-B70ScheduledTaskLauncher -TaskName $task.Name -ProcessId $task.ProcessId `
+            -ExpectedProcessName $task.ExpectedProcessName -PidFilePath $task.PidFile
     }
     @{
         servicesStartedByThisSession = $startedTasks
