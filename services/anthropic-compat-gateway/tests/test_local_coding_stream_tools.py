@@ -214,7 +214,7 @@ def test_stream_tool_gate_and_allowlist_fail_before_upstream() -> None:
     try:
         with pytest.raises(PreStreamProviderError, match="outside the allowlist"):
             enabled.plan(
-                _request(tools=[_tool("Bash")]),
+                _request(tools=[_tool("WebFetch")]),
                 scenario="local",
             )
     finally:
@@ -260,3 +260,29 @@ def test_adapter_rejects_parallel_ambiguous_or_malformed_tool_blocks(
             content_blocks=blocks,
             stop_reason="tool_use",
         )
+
+
+def test_bash_tool_name_reaches_upstream_when_stream_tools_enabled() -> None:
+    # Complements test_stream_tool_gate_and_allowlist_fail_before_upstream:
+    # Bash is now a legitimate name at this pre-check layer (the exact-match
+    # command validation is ai-gateway's job, not ACGW's) while a genuinely
+    # unapproved name is still rejected before any upstream call.
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=_tool_payload())
+
+    provider = _provider(handler)
+    try:
+        events = list(
+            provider.stream_events(
+                _request(tools=[_tool("Read"), _tool("Bash")]),
+                scenario="local",
+            )
+        )
+    finally:
+        provider.close()
+    assert calls == 1
+    assert events[0][0] == "message_start"

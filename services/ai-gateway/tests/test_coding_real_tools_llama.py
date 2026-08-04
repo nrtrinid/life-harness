@@ -171,9 +171,9 @@ def test_native_payload_is_auto_only_and_exactly_allowlisted() -> None:
         {
             "role": "system",
             "content": (
-                "Caller instructions\n\nWhen using a tool, return exactly one tool "
-                "call and no assistant text in that response. Never combine prose "
-                "with a tool call."
+                "Caller instructions\n\nWhen using a tool, return exactly one native tool "
+                "call. Brief assistant narration may accompany it, but never encode a "
+                "tool call in prose."
             ),
         },
         {"role": "user", "content": "Inspect the file."},
@@ -290,10 +290,6 @@ def test_valid_native_call_preserves_id_schema_and_usage() -> None:
         ),
         (
             {"content": "", "tool_calls": [_native_call(arguments="[]")]},
-            "tool_calls",
-        ),
-        (
-            {"content": "also text", "tool_calls": [_native_call()]},
             "tool_calls",
         ),
         (

@@ -395,6 +395,8 @@ Port `8132` is reserved for the external coding llama-server. The repository alr
 
 When `SCOUT_CODING_BACKEND=llama_server`, tool requests remain default-off. `SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA=1` permits only `Read` and `Edit`, only `tool_choice=auto`, exactly one native call per assistant turn, and at most `SCOUT_CODING_MAX_TOOL_TURNS` continuation turns (default 4, maximum 12). Native IDs are preserved across `tool_use`/`tool_result`; malformed, unknown, parallel, stale, oversized, or schema-invalid calls fail closed. Tool generations are buffered; ordinary text streaming remains incremental.
 
+**Approved test command (`Bash`):** `SCOUT_CODING_APPROVED_TEST_COMMAND` is process-local Settings, read once from the environment when this ai-gateway process starts. When set (and only then), `Bash` joins the live allowlist alongside `Read`/`Edit`, reusing Claude Code's own built-in Bash tool — this gateway never executes a command itself. Every `Bash` call (new or historical) must decode to an object with exactly one key, `command`, whose value — after collapsing whitespace runs to single spaces and nothing else — is character-for-character identical to the configured command; any other difference (chaining, redirection, pipes, extra arguments, a different executable, appended shell syntax) is rejected before the call ever reaches Claude Code. `SCOUT_CODING_MAX_TEST_INVOCATIONS` (default 2, maximum 4) bounds how many `Bash` calls one session may make; once reached, ai-gateway stops advertising `Bash` for that turn (Read/Edit remain available under the ordinary turn budget) and the response parser rejects any further attempt regardless. No request field can supply, change, or widen the approved command — a different session is a different ai-gateway process with its own Settings, so there is no cross-session state to leak, and the value is gone as soon as that process exits.
+
 ## Model slot catalog (`models.yaml`)
 
 Gateway-internal slot definitions for future multi-model routing. **Not app-facing** — the Expo UI never reads this file.
@@ -456,6 +458,8 @@ Requirements: gateway and llama-server must already be running; model files are 
 | `SCOUT_CODING_LLAMA_API_KEY` | *(unset)* | Optional Bearer token; omitted from health and logs |
 | `SCOUT_ENABLE_REAL_CODING_TOOLS_LLAMA` | `0` | Backend-specific live native tool gate; permits only the bounded `Read`/`Edit` contract |
 | `SCOUT_CODING_MAX_TOOL_TURNS` | `4` | Tool continuation budget; validated range 1-12 |
+| `SCOUT_CODING_APPROVED_TEST_COMMAND` | *(unset)* | Process-local exact-match test command; when set, adds `Bash` to the live allowlist (max 512 characters) |
+| `SCOUT_CODING_MAX_TEST_INVOCATIONS` | `2` | Maximum `Bash` calls per session; validated range 1-4 |
 | `SCOUT_HOST` | `127.0.0.1` | Bind host (localhost only) |
 | `SCOUT_PORT` | `8111` | Bind port |
 | `SCOUT_MODEL_PATH` | `models/qwen3-8b-int4-ov` | Local OpenVINO model directory (overrides `companion_fast` path in registry) |
