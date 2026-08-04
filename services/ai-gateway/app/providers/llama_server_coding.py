@@ -45,6 +45,7 @@ LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
 )
 LIVE_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
+APPROVED_TEST_TOOL_NAME = "Bash"
 LLAMA_SERVER_TOOL_STREAM_NOT_SUPPORTED = (
     "llama-server coding tools use buffered non-streaming generation"
 )
@@ -268,6 +269,74 @@ def _prior_tool_ids(messages: list[CodingMessage]) -> set[str]:
     return ids
 
 
+def _effective_tool_allowlist(settings: Settings) -> frozenset[str]:
+    """Read/Edit are always allowed; Bash joins only when a test command is configured.
+
+    The approved command is process-local Settings, loaded once from the
+    environment at launch by the session's own ai-gateway process. No request
+    field can add, change, or widen it.
+    """
+    if settings.coding_approved_test_command:
+        return LIVE_TOOL_ALLOWLIST | {APPROVED_TEST_TOOL_NAME}
+    return LIVE_TOOL_ALLOWLIST
+
+
+def _normalize_command(text: str) -> str:
+    """Collapse leading/trailing/internal whitespace runs to single spaces.
+
+    This is the only normalization applied before the exact-match check, so
+    it is also the only thing that can never distinguish two command strings:
+    any other difference (chaining, redirection, extra arguments, a different
+    executable, appended shell syntax) fails the equality check below.
+    """
+    return " ".join(text.split())
+
+
+def _completed_test_invocations(messages: list[CodingMessage]) -> int:
+    count = 0
+    for message in messages:
+        if message.role != "assistant" or isinstance(message.content, str):
+            continue
+        for block in message.content:
+            if block.type == "tool_use" and block.name == APPROVED_TEST_TOOL_NAME:
+                count += 1
+    return count
+
+
+#: Fields Claude Code's own Bash tool schema may send that carry no execution
+#: semantics of their own (pure caller-facing metadata). Anything outside this
+#: set (`timeout`, `run_in_background`, or any other field) is rejected: only
+#: fields that cannot change what runs, or how, are ever tolerated alongside
+#: the exact-match `command`.
+_APPROVED_TEST_OPTIONAL_ARGUMENT_KEYS = frozenset({"description"})
+
+
+def _approved_test_check(arguments: Any, settings: Settings) -> tuple[bool, str]:
+    """Return (ok, reason) for a proposed or historical Bash call's arguments.
+
+    Pure and stateless: does not execute anything and does not consult prior
+    messages. Invocation-count budgeting is a separate, caller-owned check.
+    """
+    approved = settings.coding_approved_test_command
+    if not approved:
+        return False, "the Bash tool is not configured for this session"
+    if not isinstance(arguments, dict):
+        return False, "Bash arguments must be an object"
+    if "command" not in arguments:
+        return False, "Bash call must include a command field"
+    extra = set(arguments.keys()) - {"command"} - _APPROVED_TEST_OPTIONAL_ARGUMENT_KEYS
+    if extra:
+        return False, f"Bash call contains unsupported fields: {sorted(extra)}"
+    if "description" in arguments and not isinstance(arguments["description"], str):
+        return False, "Bash description must be a string"
+    command = arguments.get("command")
+    if not isinstance(command, str):
+        return False, "Bash command must be a string"
+    if _normalize_command(command) != _normalize_command(approved):
+        return False, "Bash command does not match the approved test command"
+    return True, "ok"
+
+
 def _tool_result_text(content: Any, *, is_error: bool | None) -> str:
     if isinstance(content, str):
         text = content
@@ -349,15 +418,18 @@ def _tool_schemas(request: CodingChatRequest) -> dict[str, dict[str, Any]]:
 
 
 def _validate_tool_history(
-    messages: list[CodingMessage], schemas: dict[str, dict[str, Any]]
+    messages: list[CodingMessage],
+    schemas: dict[str, dict[str, Any]],
+    settings: Settings,
 ) -> None:
+    allowlist = _effective_tool_allowlist(settings)
     for message in messages:
         if message.role != "assistant" or isinstance(message.content, str):
             continue
         for block in message.content:
             if block.type != "tool_use":
                 continue
-            if block.name not in schemas or block.name not in LIVE_TOOL_ALLOWLIST:
+            if block.name not in schemas or block.name not in allowlist:
                 raise ProviderInputError(
                     f"coding transcript contains unknown tool name: {block.name!r}"
                 )
@@ -366,6 +438,12 @@ def _validate_tool_history(
                 schemas[block.name],
                 tool_name=block.name,
             )
+            if block.name == APPROVED_TEST_TOOL_NAME:
+                ok, reason = _approved_test_check(block.input, settings)
+                if not ok:
+                    raise ProviderInputError(
+                        f"coding transcript contains an invalid Bash call: {reason}"
+                    )
 
 
 def _parse_tool_call(
@@ -410,7 +488,8 @@ def _parse_tool_call(
     name = function.get("name")
     raw_arguments = function.get("arguments")
     schemas = _tool_schemas(request)
-    if not isinstance(name, str) or name not in schemas or name not in LIVE_TOOL_ALLOWLIST:
+    allowlist = _effective_tool_allowlist(settings)
+    if not isinstance(name, str) or name not in schemas or name not in allowlist:
         raise ProviderParseError("llama-server emitted an unknown coding tool")
     if not isinstance(raw_arguments, str):
         raise ProviderParseError("llama-server coding tool arguments must be JSON text")
@@ -424,6 +503,14 @@ def _parse_tool_call(
         raise ProviderParseError(
             "llama-server coding tool arguments must decode to an object"
         )
+    if name == APPROVED_TEST_TOOL_NAME:
+        ok, reason = _approved_test_check(arguments, settings)
+        if not ok:
+            raise ProviderParseError(f"llama-server emitted an invalid Bash call: {reason}")
+        if _completed_test_invocations(request.messages) >= settings.coding_max_test_invocations:
+            raise ProviderParseError(
+                "llama-server requested Bash after the test-invocation budget was exhausted"
+            )
 
     try:
         result = finalize_semantic_result(
@@ -553,26 +640,52 @@ def _payload(
             raise ProviderInputError(
                 "llama-server coding tools support only tool_choice=auto"
             )
+        allowlist = _effective_tool_allowlist(settings)
         rejected = sorted(
-            {tool.name for tool in request.tools if tool.name not in LIVE_TOOL_ALLOWLIST}
+            {tool.name for tool in request.tools if tool.name not in allowlist}
         )
         if rejected:
             raise ProviderInputError(
                 f"llama-server coding tools outside the allowlist: {rejected}"
             )
         schemas = _tool_schemas(request)
-        _validate_tool_history(request.messages, schemas)
+        _validate_tool_history(request.messages, schemas, settings)
         rounds = _completed_tool_rounds(request.messages)
         if rounds > settings.coding_max_tool_turns:
             raise ProviderInputError(
                 "coding transcript exceeds the configured tool-turn budget"
             )
+        test_invocations = _completed_test_invocations(request.messages)
+        if test_invocations > settings.coding_max_test_invocations:
+            raise ProviderInputError(
+                "coding transcript exceeds the configured test-invocation budget"
+            )
+        test_budget_exhausted = test_invocations >= settings.coding_max_test_invocations
         caller_system = (request.system or "").strip()
         system = caller_system or build_coding_system_prompt()
         if rounds == settings.coding_max_tool_turns:
             system = f"{system}\n\n{FINAL_ANSWER_DIRECTIVE}"
         else:
             system = f"{system}\n\n{SINGLE_TOOL_CALL_DIRECTIVE}"
+            offered_tools = request.tools
+            if test_budget_exhausted:
+                # The Bash budget for this session is used up: stop advertising
+                # it (the model cannot request what it is never offered), while
+                # Read/Edit remain available under the ordinary turn budget.
+                # _parse_tool_call's own budget check is the authoritative
+                # backstop regardless of what is offered here.
+                offered_tools = [
+                    tool for tool in request.tools if tool.name != APPROVED_TEST_TOOL_NAME
+                ]
+            elif settings.coding_approved_test_command and any(
+                tool.name == APPROVED_TEST_TOOL_NAME for tool in request.tools
+            ):
+                system = (
+                    f"{system}\n\nYou may run exactly this test command via the Bash "
+                    f"tool, verbatim and with no other arguments, at most "
+                    f"{settings.coding_max_test_invocations} times this session: "
+                    f"{settings.coding_approved_test_command}"
+                )
             tool_specs = [
                 {
                     "type": "function",
@@ -582,7 +695,7 @@ def _payload(
                         "parameters": tool.input_schema or {"type": "object"},
                     },
                 }
-                for tool in request.tools
+                for tool in offered_tools
             ]
         messages = _tool_aware_messages(request, system=system)
     else:

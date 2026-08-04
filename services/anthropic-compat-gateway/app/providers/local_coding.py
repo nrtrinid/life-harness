@@ -31,7 +31,11 @@ from app.upstream.errors import (
 
 HARDCODED_MODEL_ALIAS = "acgw-local-coding"
 
-STREAM_TOOL_ALLOWLIST = frozenset({"Read", "Edit"})
+#: ai-gateway is the sole authoritative validator for tool identity and
+#: arguments (including the exact-match Bash/approved-test-command check).
+#: This pre-check only decides whether ACGW attempts the buffer-then-encode
+#: streamed path at all; it grants no capability by itself.
+STREAM_TOOL_ALLOWLIST = frozenset({"Read", "Edit", "Bash"})
 STREAM_TOOLS_DISABLED_MESSAGE = (
     "local_coding tool streaming is deferred to Coding Slice C3; "
     "use non-streaming requests for tools"

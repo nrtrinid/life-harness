@@ -184,7 +184,10 @@ no model generation remains active while buffered events are emitted.
 ### Current boundaries
 
 - C1 typed schemas, transcript state, and deterministic mock tools remain intact
-- Live llama-server tools are native, default-off, and restricted to `Read`/`Edit`
+- Live llama-server tools are native, default-off, and restricted to `Read`/`Edit`, plus an
+  optional single approved-test-command `Bash` call — ai-gateway is the sole authoritative
+  validator of tool identity and arguments; ACGW's own `STREAM_TOOL_ALLOWLIST` is only a
+  pre-check on whether to attempt the buffered streamed path at all, not a security boundary
 - Tool client streaming is buffered; text streaming remains genuinely incremental
 - Raw Lab remains diagnostics-only; no fallback enters it
 

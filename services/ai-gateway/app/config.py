@@ -32,10 +32,13 @@ DEFAULT_CODING_LLAMA_TIMEOUT_SECONDS = 180.0
 DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_CODING_MAX_TOOL_TURNS = 4
+DEFAULT_CODING_MAX_TEST_INVOCATIONS = 2
 MAX_CODING_LLAMA_TIMEOUT_SECONDS = 600.0
 MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 60.0
 MAX_CODING_LLAMA_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_CODING_TOOL_TURNS = 12
+MAX_CODING_TEST_INVOCATIONS = 4
+MAX_CODING_APPROVED_TEST_COMMAND_LENGTH = 512
 
 
 
@@ -132,6 +135,25 @@ def _positive_int_env(name: str, default: int, maximum: int) -> int:
     return value
 
 
+def _bounded_str_env(name: str, max_length: int) -> str | None:
+    """Read a process-local trusted string. Empty/unset means the feature is off.
+
+    This is the sole intended source of the approved test command: it is read
+    once from the environment when this ai-gateway process starts, never from
+    a request field, so no session can supply or widen its own command and no
+    later request can change what an already-running process will accept.
+    """
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        return None
+    if len(value) > max_length:
+        raise ValueError(f"{name} must be at most {max_length} characters")
+    return value
+
+
 
 
 
@@ -220,6 +242,8 @@ class Settings:
     coding_llama_api_key: str | None = field(default=None, repr=False)
     coding_llama_tools_enabled: bool = False
     coding_max_tool_turns: int = DEFAULT_CODING_MAX_TOOL_TURNS
+    coding_approved_test_command: str | None = None
+    coding_max_test_invocations: int = DEFAULT_CODING_MAX_TEST_INVOCATIONS
 
     @classmethod
 
@@ -402,6 +426,17 @@ class Settings:
                 "SCOUT_CODING_MAX_TOOL_TURNS",
                 DEFAULT_CODING_MAX_TOOL_TURNS,
                 MAX_CODING_TOOL_TURNS,
+            ),
+
+            coding_approved_test_command=_bounded_str_env(
+                "SCOUT_CODING_APPROVED_TEST_COMMAND",
+                MAX_CODING_APPROVED_TEST_COMMAND_LENGTH,
+            ),
+
+            coding_max_test_invocations=_positive_int_env(
+                "SCOUT_CODING_MAX_TEST_INVOCATIONS",
+                DEFAULT_CODING_MAX_TEST_INVOCATIONS,
+                MAX_CODING_TEST_INVOCATIONS,
             ),
 
         )
