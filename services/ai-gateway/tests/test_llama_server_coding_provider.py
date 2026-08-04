@@ -450,9 +450,12 @@ def test_ctx_size_malformed_values_are_rejected(
         Settings.from_env()
 
 
-def test_ctx_size_defaults_to_8192(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ctx_size_defaults_to_32768(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 32768 is the qualified normal profile as of the 8K/16K/32K/64K
+    # qualification ladder (see scripts/b70-agent/README.md); this default
+    # must stay in sync with b70-agent.ps1's own -ContextSize default.
     monkeypatch.delenv("SCOUT_CODING_LLAMA_CTX_SIZE", raising=False)
-    assert Settings.from_env().coding_llama_ctx_size == 8192
+    assert Settings.from_env().coding_llama_ctx_size == 32768
 
 
 @pytest.mark.parametrize("ctx_size", ["2048", "8192", "16384", "32768", "65536"])

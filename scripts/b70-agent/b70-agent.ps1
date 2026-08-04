@@ -19,14 +19,19 @@ param(
     [string]$Prompt,
     [ValidateRange(1, 12)][int]$MaxTurns = 6,
     [ValidateRange(1, 4)][int]$MaxTestInvocations = 2,
-    # 8192 is the proven rollback profile. 16384 is a qualified intermediate
-    # profile. 32768 is the qualified normal profile for tasks that
-    # accumulate enough prompt/tool/correction history to hit "coding
-    # request exceeds llama-server context limit" at 8192 (see README /
-    # docs for the full qualification evidence and ladder). 65536 is a
-    # bounded probe/opt-in profile -- see README for what was and was not
-    # verified before treating it as routine.
-    [ValidateRange(2048, 65536)][int]$ContextSize = 8192,
+    # 32768 is the qualified normal default (see README for the full 8K/16K/
+    # 32K/64K qualification ladder): a realistic multi-file read/create/edit/
+    # correction task completed cleanly with ~9GB of GPU headroom remaining
+    # and no latency regression. 8192 is the proven rollback profile (a
+    # bounded two-file task previously exceeded it: "coding request exceeds
+    # llama-server context limit"). 16384 is an intermediate/conservative
+    # profile -- qualified for short multi-turn sessions, but a realistic
+    # correction-loop task hit silent context truncation at 16384 rather
+    # than a clean rejection. 65536 is an opt-in larger-task profile: it
+    # also completed the full realistic task with comfortable memory
+    # headroom, but is not the default -- see README for why 32768, not
+    # 65536, was chosen as the normal profile.
+    [ValidateRange(2048, 65536)][int]$ContextSize = 32768,
     [string]$ApprovedRoot,
     [switch]$AllowOutsideApprovedRoot
 )

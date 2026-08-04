@@ -33,12 +33,14 @@ DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_CODING_MAX_TOOL_TURNS = 4
 DEFAULT_CODING_MAX_TEST_INVOCATIONS = 2
-# 8192 is the proven rollback profile llama-server has always started with.
 # Must be kept in sync with b70-agent.ps1's own -ContextSize default -- this
 # process has no way to independently discover what llama-server was
 # actually started with; SCOUT_CODING_LLAMA_CTX_SIZE is the launcher telling
-# this process what it configured, not this process measuring it.
-DEFAULT_CODING_LLAMA_CTX_SIZE = 8192
+# this process what it configured, not this process measuring it. 32768 is
+# the qualified normal profile (see scripts/b70-agent/README.md for the
+# full 8K/16K/32K/64K qualification ladder); 8192 remains the proven
+# rollback profile.
+DEFAULT_CODING_LLAMA_CTX_SIZE = 32768
 MAX_CODING_LLAMA_TIMEOUT_SECONDS = 600.0
 MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 60.0
 MAX_CODING_LLAMA_RESPONSE_BYTES = 16 * 1024 * 1024
