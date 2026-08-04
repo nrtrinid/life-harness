@@ -219,21 +219,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "`$p = Start-Process -Fil
         ConvertTo-B70ShellTransportCommand -ApprovedTestCommand $ApprovedTestCommand
     }
     $allowedTools = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $allowedToolsCommand
+    # --bare avoids Claude Code's normal session/context framework messages,
+    # which the local coding lane's strict Anthropic wire validation
+    # (user/assistant roles only) rejects. See ConvertTo-B70ClaudeCodeArguments
+    # for why interactive and print-mode flags must never be merged: several
+    # flags used below (--no-session-persistence, --output-format, --verbose)
+    # are print-mode-only and fail Claude Code's own startup validation
+    # ("... can only be used with --print mode.") when passed interactively.
+    $claudeArgs = ConvertTo-B70ClaudeCodeArguments -Model 'local-qwen-coding' -AllowedTools $allowedTools `
+        -PermissionMode 'dontAsk' -Prompt $Prompt
     Push-Location $worktreePath
     try {
         if ($Prompt) {
             $transcriptPath = Join-Path $sessionDir 'session.stream.jsonl'
-            & npx.cmd --yes @anthropic-ai/claude-code -p --bare --model local-qwen-coding `
-                --allowedTools $allowedTools --permission-mode dontAsk --no-session-persistence `
-                --output-format stream-json --verbose $Prompt 2>"$sessionDir\session.stderr.log" |
+            & npx.cmd --yes @anthropic-ai/claude-code @claudeArgs 2>"$sessionDir\session.stderr.log" |
                 Tee-Object -FilePath $transcriptPath | Out-Null
             $claudeExit = $LASTEXITCODE
         } else {
-            # --bare avoids Claude Code's normal session/context framework
-            # messages, which the local coding lane's strict Anthropic wire
-            # validation (user/assistant roles only) rejects.
-            & npx.cmd --yes @anthropic-ai/claude-code --bare --model local-qwen-coding `
-                --allowedTools $allowedTools --permission-mode dontAsk --no-session-persistence
+            & npx.cmd --yes @anthropic-ai/claude-code @claudeArgs
             $claudeExit = $LASTEXITCODE
             # Interactive sessions write their own transcript under
             # ~/.claude/projects/; point at the newest one for this worktree.
