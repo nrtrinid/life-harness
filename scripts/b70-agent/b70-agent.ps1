@@ -19,6 +19,14 @@ param(
     [string]$Prompt,
     [ValidateRange(1, 12)][int]$MaxTurns = 6,
     [ValidateRange(1, 4)][int]$MaxTestInvocations = 2,
+    # 8192 is the proven rollback profile. 16384 is a qualified intermediate
+    # profile. 32768 is the qualified normal profile for tasks that
+    # accumulate enough prompt/tool/correction history to hit "coding
+    # request exceeds llama-server context limit" at 8192 (see README /
+    # docs for the full qualification evidence and ladder). 65536 is a
+    # bounded probe/opt-in profile -- see README for what was and was not
+    # verified before treating it as routine.
+    [ValidateRange(2048, 65536)][int]$ContextSize = 8192,
     [string]$ApprovedRoot,
     [switch]$AllowOutsideApprovedRoot
 )
@@ -83,24 +91,38 @@ New-Item -ItemType Directory -Path $sessionDir -Force | Out-Null
     approvedTestCommand = $ApprovedTestCommand
     maxTurns = $MaxTurns
     maxTestInvocations = $MaxTestInvocations
+    contextSize = $ContextSize
     startedAt = (Get-Date).ToString('o')
 } | ConvertTo-Json | Set-Content -Path (Join-Path $sessionDir 'session-config.json') -Encoding UTF8
 
 $startedTasks = New-Object System.Collections.Generic.List[object]
 
 try {
-    # 8-9. llama-server: reuse if already healthy, else start (config-independent) --
+    # 8-9. llama-server: reuse if already healthy AND already running with
+    # this session's requested context size, else start fresh. Reusing a
+    # process silently started with a *different* context size than what
+    # this session asked for would mean the session never actually got the
+    # ContextSize it requested and had no way to know -- fail closed instead.
     $llamaHealthy = Wait-B70Health -Url 'http://127.0.0.1:8132/health' -TimeoutSeconds 3
     $llamaStartedByUs = $false
+    if ($llamaHealthy) {
+        $actualContextSize = Get-B70LlamaServerContextSize
+        if ($actualContextSize -ne $ContextSize) {
+            Write-Host "llama-server is already running with ctx-size=$actualContextSize, but this session requested -ContextSize $ContextSize."
+            Write-Classification 'context_size_mismatch_llama_server'
+            exit 1
+        }
+    }
     if (-not $llamaHealthy) {
         $llamaCmd = Join-Path $sessionDir 'launch-qwen.cmd'
+        $llamaServerCommandLine = ConvertTo-B70LlamaServerCommandLine -ModelPath $ModelPath -Alias $LlamaAlias -ContextSize $ContextSize
         @"
 @echo off
 setlocal
 cd /d "$LlamaServerDir"
 set "PATH=$LlamaServerDir;%PATH%"
 set "ZES_ENABLE_SYSMAN=1"
-llama-server.exe -m "$ModelPath" --alias $LlamaAlias --host 127.0.0.1 --port 8132 --ctx-size 8192 --batch-size 2048 --ubatch-size 512 --n-gpu-layers 99 --parallel 1 --slots --metrics -lv 4 1>>"$sessionDir\qwen-server.stdout.log" 2>>"$sessionDir\qwen-server.stderr.log"
+$llamaServerCommandLine 1>>"$sessionDir\qwen-server.stdout.log" 2>>"$sessionDir\qwen-server.stderr.log"
 "@ | Set-Content -Path $llamaCmd -Encoding ASCII
         $launched = New-B70ScheduledTaskLauncher -TaskName "b70agent_qwen_$timestamp" -CommandPath $llamaCmd -ProcessImageName 'llama-server.exe' -WaitSeconds 20
         if (-not $launched.Started) {
@@ -154,6 +176,7 @@ set "SCOUT_CODING_BACKEND=llama_server"
 set "SCOUT_CODING_LLAMA_BASE_URL=http://127.0.0.1:8132"
 set "SCOUT_CODING_LLAMA_MODEL=$LlamaAlias"
 set "SCOUT_CODING_LLAMA_TIMEOUT_SECONDS=180"
+set "SCOUT_CODING_LLAMA_CTX_SIZE=$ContextSize"
 $toolsEnabledLine
 set "SCOUT_CODING_MAX_TOOL_TURNS=$MaxTurns"
 set "SCOUT_CODING_MAX_TEST_INVOCATIONS=$MaxTestInvocations"

@@ -425,11 +425,51 @@ def test_http_client_disables_tls_verification_and_environment_routing(
         ("SCOUT_CODING_LLAMA_TIMEOUT_SECONDS", "0"),
         ("SCOUT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS", "-1"),
         ("SCOUT_CODING_LLAMA_MAX_RESPONSE_BYTES", "0"),
+        ("SCOUT_CODING_LLAMA_CTX_SIZE", "0"),
+        ("SCOUT_CODING_LLAMA_CTX_SIZE", "-1"),
+        ("SCOUT_CODING_LLAMA_CTX_SIZE", "2047"),
+        ("SCOUT_CODING_LLAMA_CTX_SIZE", "65537"),
+        ("SCOUT_CODING_LLAMA_CTX_SIZE", "999999999"),
     ],
 )
 def test_invalid_bounds_rejected(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["not-a-number", "16384.5", ""])
+def test_ctx_size_malformed_values_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # Malformed (non-integer) input fails int() conversion itself, before
+    # the explicit range check -- still a hard failure, never silently
+    # coerced or defaulted.
+    monkeypatch.setenv("SCOUT_CODING_LLAMA_CTX_SIZE", value)
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_ctx_size_defaults_to_8192(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SCOUT_CODING_LLAMA_CTX_SIZE", raising=False)
+    assert Settings.from_env().coding_llama_ctx_size == 8192
+
+
+@pytest.mark.parametrize("ctx_size", ["2048", "8192", "16384", "32768", "65536"])
+def test_ctx_size_explicit_value_is_used_exactly(
+    monkeypatch: pytest.MonkeyPatch, ctx_size: str
+) -> None:
+    monkeypatch.setenv("SCOUT_CODING_LLAMA_CTX_SIZE", ctx_size)
+    assert Settings.from_env().coding_llama_ctx_size == int(ctx_size)
+
+
+def test_ctx_size_is_never_silently_clamped(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An out-of-range value must raise, not be coerced to the nearest bound.
+    monkeypatch.setenv("SCOUT_CODING_LLAMA_CTX_SIZE", "999999999")
+    with pytest.raises(ValueError, match="SCOUT_CODING_LLAMA_CTX_SIZE"):
+        Settings.from_env()
+    monkeypatch.setenv("SCOUT_CODING_LLAMA_CTX_SIZE", "1")
+    with pytest.raises(ValueError, match="SCOUT_CODING_LLAMA_CTX_SIZE"):
         Settings.from_env()
 
 
@@ -531,6 +571,23 @@ def test_http_error_normalization(fake_server, message: str, error: type[Excepti
     assert "private" not in str(raised.value)
     assert "secret" not in str(raised.value)
     assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("ctx_size", [8192, 16384, 32768, 65536])
+def test_context_limit_error_reports_the_configured_ctx_size(
+    fake_server, ctx_size: int
+) -> None:
+    # The configured value in the error message must reflect whatever this
+    # process was actually told (SCOUT_CODING_LLAMA_CTX_SIZE), not a
+    # hardcoded 8192 -- this is what a human reading session evidence needs
+    # to tell "the request genuinely exceeded a small context" apart from
+    # "the launcher and gateway disagree about what llama-server was
+    # started with".
+    _, base_url = fake_server
+    with pytest.raises(ProviderInputError, match=f"configured ctx-size: {ctx_size}"):
+        LlamaServerCodingProvider(
+            _settings(base_url, coding_llama_ctx_size=ctx_size)
+        ).coding_chat(_request("context-limit"))
 
 
 def test_connection_refused_has_no_retry_or_fallback() -> None:
