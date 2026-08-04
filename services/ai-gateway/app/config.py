@@ -33,9 +33,23 @@ DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_CODING_MAX_TOOL_TURNS = 4
 DEFAULT_CODING_MAX_TEST_INVOCATIONS = 2
+# Must be kept in sync with b70-agent.ps1's own -ContextSize default -- this
+# process has no way to independently discover what llama-server was
+# actually started with; SCOUT_CODING_LLAMA_CTX_SIZE is the launcher telling
+# this process what it configured, not this process measuring it. 32768 is
+# the qualified normal profile (see scripts/b70-agent/README.md for the
+# full 8K/16K/32K/64K qualification ladder); 8192 remains the proven
+# rollback profile.
+DEFAULT_CODING_LLAMA_CTX_SIZE = 32768
 MAX_CODING_LLAMA_TIMEOUT_SECONDS = 600.0
 MAX_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS = 60.0
 MAX_CODING_LLAMA_RESPONSE_BYTES = 16 * 1024 * 1024
+# Matches b70-agent.ps1's own -ContextSize upper bound exactly, so a
+# misconfigured/inconsistent pair fails validation on whichever side sees
+# the out-of-range value first, rather than one side silently accepting a
+# value the other side could never have started with.
+MIN_CODING_LLAMA_CTX_SIZE = 2048
+MAX_CODING_LLAMA_CTX_SIZE = 65536
 MAX_CODING_TOOL_TURNS = 12
 MAX_CODING_TEST_INVOCATIONS = 4
 MAX_CODING_APPROVED_TEST_COMMAND_LENGTH = 512
@@ -134,6 +148,13 @@ def _positive_int_env(name: str, default: int, maximum: int) -> int:
     value = int(os.getenv(name, str(default)))
     if not 0 < value <= maximum:
         raise ValueError(f"{name} must be > 0 and <= {maximum}")
+    return value
+
+
+def _ranged_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be >= {minimum} and <= {maximum}")
     return value
 
 
@@ -241,6 +262,7 @@ class Settings:
         DEFAULT_CODING_LLAMA_CONNECT_TIMEOUT_SECONDS
     )
     coding_llama_max_response_bytes: int = DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES
+    coding_llama_ctx_size: int = DEFAULT_CODING_LLAMA_CTX_SIZE
     coding_llama_api_key: str | None = field(default=None, repr=False)
     coding_llama_tools_enabled: bool = False
     coding_max_tool_turns: int = DEFAULT_CODING_MAX_TOOL_TURNS
@@ -418,6 +440,13 @@ class Settings:
                 "SCOUT_CODING_LLAMA_MAX_RESPONSE_BYTES",
                 DEFAULT_CODING_LLAMA_MAX_RESPONSE_BYTES,
                 MAX_CODING_LLAMA_RESPONSE_BYTES,
+            ),
+
+            coding_llama_ctx_size=_ranged_int_env(
+                "SCOUT_CODING_LLAMA_CTX_SIZE",
+                DEFAULT_CODING_LLAMA_CTX_SIZE,
+                MIN_CODING_LLAMA_CTX_SIZE,
+                MAX_CODING_LLAMA_CTX_SIZE,
             ),
 
             coding_llama_api_key=os.getenv("SCOUT_CODING_LLAMA_API_KEY") or None,

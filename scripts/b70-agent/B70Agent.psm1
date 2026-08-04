@@ -165,6 +165,57 @@ function ConvertTo-B70ClaudeCodeArguments {
     return $common + @('-p', '--no-session-persistence', '--output-format', 'stream-json', '--verbose', $Prompt)
 }
 
+function ConvertTo-B70LlamaServerCommandLine {
+    <#
+    .SYNOPSIS
+        Build the exact llama-server.exe invocation line used inside the
+        generated launch-qwen.cmd, with the configured context size in the
+        same position every prior invocation hardcoded to 8192.
+    .DESCRIPTION
+        Only the model path is quoted (it can contain spaces); every other
+        argument here never has -- this mirrors the exact quoting the
+        launcher already used before context size became configurable, so
+        this change touches nothing about how the line is parsed by
+        llama-server's own argv handling.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ModelPath,
+        [Parameter(Mandatory)][string]$Alias,
+        [Parameter(Mandatory)][int]$ContextSize
+    )
+    return "llama-server.exe -m `"$ModelPath`" --alias $Alias --host 127.0.0.1 --port 8132 " +
+        "--ctx-size $ContextSize --batch-size 2048 --ubatch-size 512 --n-gpu-layers 99 " +
+        "--parallel 1 --slots --metrics -lv 4"
+}
+
+function Get-B70LlamaServerContextSize {
+    <#
+    .SYNOPSIS
+        Read the context size an already-running llama-server was actually
+        started with, via its own /slots endpoint (n_ctx; confirmed present
+        in the response every time --slots is passed, which this launcher
+        always does).
+    .DESCRIPTION
+        Returns $null on any probe failure (unreachable, malformed response,
+        missing field) -- the caller must treat $null the same as a mismatch
+        (fail closed), never as "assume it matches".
+    #>
+    param(
+        [string]$Url = 'http://127.0.0.1:8132/slots',
+        [scriptblock]$Prober = { param($u) Invoke-RestMethod -Uri $u -TimeoutSec 5 }
+    )
+    try {
+        $slots = & $Prober $Url
+        if ($slots -and @($slots).Count -gt 0) {
+            $first = @($slots)[0]
+            if ($first.PSObject.Properties.Name -contains 'n_ctx') {
+                return [int]$first.n_ctx
+            }
+        }
+    } catch {}
+    return $null
+}
+
 function ConvertTo-B70ShellTransportCommand {
     <#
     .SYNOPSIS
@@ -369,6 +420,8 @@ Export-ModuleMember -Function `
     Test-B70CleanWorktree, `
     ConvertTo-B70AllowedToolsArgument, `
     ConvertTo-B70ClaudeCodeArguments, `
+    ConvertTo-B70LlamaServerCommandLine, `
+    Get-B70LlamaServerContextSize, `
     ConvertTo-B70ShellTransportCommand, `
     Get-B70GitWorktreeInfo, `
     Get-B70GitState, `

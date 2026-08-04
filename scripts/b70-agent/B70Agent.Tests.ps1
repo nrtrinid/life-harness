@@ -180,6 +180,69 @@ Describe 'ConvertTo-B70ClaudeCodeArguments' {
     }
 }
 
+Describe 'ConvertTo-B70LlamaServerCommandLine' {
+    It 'passes the default 8192 context size exactly' {
+        $result = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\Models\model.gguf' -Alias 'local-qwen3-coder-b10235' -ContextSize 8192
+        $result | Should Match '--ctx-size 8192( |$)'
+    }
+
+    It 'passes an explicit 16384 context size exactly, not 8192' {
+        $result = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\Models\model.gguf' -Alias 'local-qwen3-coder-b10235' -ContextSize 16384
+        $result | Should Match '--ctx-size 16384( |$)'
+        $result | Should Not Match '--ctx-size 8192'
+    }
+
+    It 'passes an explicit 32768 context size exactly' {
+        $result = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\Models\model.gguf' -Alias 'local-qwen3-coder-b10235' -ContextSize 32768
+        $result | Should Match '--ctx-size 32768( |$)'
+    }
+
+    It 'passes an explicit 65536 context size exactly' {
+        $result = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\Models\model.gguf' -Alias 'local-qwen3-coder-b10235' -ContextSize 65536
+        $result | Should Match '--ctx-size 65536( |$)'
+    }
+
+    It 'quotes only the model path (unchanged from the prior hardcoded invocation)' {
+        $result = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\Models\has space\model.gguf' -Alias 'my-alias' -ContextSize 8192
+        $result | Should Be 'llama-server.exe -m "C:\Models\has space\model.gguf" --alias my-alias --host 127.0.0.1 --port 8132 --ctx-size 8192 --batch-size 2048 --ubatch-size 512 --n-gpu-layers 99 --parallel 1 --slots --metrics -lv 4'
+    }
+
+    It 'never changes batch-size, ubatch-size, n-gpu-layers, or parallel across context sizes' {
+        $small = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\m.gguf' -Alias 'a' -ContextSize 8192
+        $large = ConvertTo-B70LlamaServerCommandLine -ModelPath 'C:\m.gguf' -Alias 'a' -ContextSize 65536
+        foreach ($fixedFlag in @('--batch-size 2048', '--ubatch-size 512', '--n-gpu-layers 99', '--parallel 1')) {
+            $small | Should Match ([regex]::Escape($fixedFlag))
+            $large | Should Match ([regex]::Escape($fixedFlag))
+        }
+    }
+}
+
+Describe 'Get-B70LlamaServerContextSize' {
+    It 'returns the reported n_ctx from a healthy /slots response' {
+        # [pscustomobject], not a plain hashtable: Invoke-RestMethod deserializes
+        # JSON into PSCustomObject, whose keys are real PSObject properties --
+        # a hashtable's keys are not, so a hashtable mock here would not
+        # exercise the same PSObject.Properties.Name check the real path does.
+        $prober = { param($u) @([pscustomobject]@{ id = 0; n_ctx = 16384; speculative = $false; is_processing = $false }) }
+        Get-B70LlamaServerContextSize -Url 'http://127.0.0.1:8132/slots' -Prober $prober | Should Be 16384
+    }
+
+    It 'returns $null when the probe throws (server unreachable or errored)' {
+        $prober = { param($u) throw 'connection refused' }
+        Get-B70LlamaServerContextSize -Url 'http://127.0.0.1:8132/slots' -Prober $prober | Should Be $null
+    }
+
+    It 'returns $null when the response has no slots' {
+        $prober = { param($u) @() }
+        Get-B70LlamaServerContextSize -Url 'http://127.0.0.1:8132/slots' -Prober $prober | Should Be $null
+    }
+
+    It 'returns $null when the first slot has no n_ctx field' {
+        $prober = { param($u) @([pscustomobject]@{ id = 0; speculative = $false }) }
+        Get-B70LlamaServerContextSize -Url 'http://127.0.0.1:8132/slots' -Prober $prober | Should Be $null
+    }
+}
+
 Describe 'ConvertTo-B70ShellTransportCommand mirrors the Python-side wrapper exactly' {
     It 'wraps a Windows backslash path unchanged inside cmd.exe //c' {
         $command = 'C:\Users\nicki\Projects\life-harness\services\ai-gateway\.venv\Scripts\python.exe -m pytest services/ai-gateway/tests/test_dogfood_math.py -q'

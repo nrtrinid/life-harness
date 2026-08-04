@@ -222,7 +222,10 @@ def _raise_for_status(
         return
     body = _read_limited(response, settings.coding_llama_max_response_bytes, deadline)
     if _is_context_limit(status, body):
-        raise ProviderInputError("coding request exceeds llama-server context limit")
+        raise ProviderInputError(
+            "coding request exceeds llama-server context limit "
+            f"(configured ctx-size: {settings.coding_llama_ctx_size})"
+        )
     if status in (429, 503):
         raise ProviderNotReadyError("coding llama-server is overloaded")
     if status in (401, 403):
