@@ -40,6 +40,7 @@ MAX_CODING_TOOL_TURNS = 12
 MAX_CODING_TEST_INVOCATIONS = 4
 MAX_CODING_APPROVED_TEST_COMMAND_LENGTH = 512
 MAX_CODING_WORKTREE_ROOT_LENGTH = 512
+MAX_CODING_WRITE_EVIDENCE_LOG_LENGTH = 512
 
 
 
@@ -246,6 +247,7 @@ class Settings:
     coding_approved_test_command: str | None = None
     coding_max_test_invocations: int = DEFAULT_CODING_MAX_TEST_INVOCATIONS
     coding_worktree_root: str | None = None
+    coding_write_evidence_log: str | None = None
 
     @classmethod
 
@@ -444,6 +446,11 @@ class Settings:
             coding_worktree_root=_bounded_str_env(
                 "SCOUT_CODING_WORKTREE_ROOT",
                 MAX_CODING_WORKTREE_ROOT_LENGTH,
+            ),
+
+            coding_write_evidence_log=_bounded_str_env(
+                "SCOUT_CODING_WRITE_EVIDENCE_LOG",
+                MAX_CODING_WRITE_EVIDENCE_LOG_LENGTH,
             ),
 
         )

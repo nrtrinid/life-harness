@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -43,24 +44,6 @@ from app.providers.base import (
 )
 
 logger = logging.getLogger(__name__)
-#: Session evidence directories capture the ai-gateway process's own stdout
-#: (see b70-agent.ps1's ``-RedirectStandardOutput``). Neither this module's
-#: plain application logger nor uvicorn's own loggers are guaranteed to have
-#: a handler that reaches that exact stream in every launch configuration
-#: this process can be started with (observed directly: uvicorn's own
-#: startup banner lands on stderr, and a request-time INFO record through
-#: "uvicorn.error" did not appear in either stream during a live launcher
-#: run). Write evidence specifically must reach session evidence reliably,
-#: so it gets its own logger with its own explicit, always-present handler
-#: writing straight to sys.stdout -- independent of whatever the surrounding
-#: process does or does not configure.
-_evidence_logger = logging.getLogger("app.coding_write_evidence")
-if not _evidence_logger.handlers:
-    _evidence_handler = logging.StreamHandler(sys.stdout)
-    _evidence_handler.setFormatter(logging.Formatter("%(message)s"))
-    _evidence_logger.addHandler(_evidence_handler)
-    _evidence_logger.setLevel(logging.INFO)
-    _evidence_logger.propagate = False
 
 LLAMA_SERVER_TOOLS_NOT_SUPPORTED = (
     "Coding tools are not supported by the llama-server coding backend"
@@ -497,6 +480,36 @@ def _validate_tool_history(
                     )
 
 
+def _log_write_evidence(message: str, settings: Settings) -> None:
+    """Record one line of controller-observed Write evidence.
+
+    Deliberately not a bare ``print``/``logging`` call relying on this
+    process's own stdout or stderr reaching session evidence: a live
+    launcher run proved that path unreliable (this process's stdout is
+    redirected to a session evidence file via a Windows ``Start-Process
+    -RedirectStandardOutput`` launch, which was observed, directly, to
+    silently drop output written moments before the parent process exits --
+    a pre-existing characteristic of that launch mechanism, not something
+    this module's logging choices can route around). Writing straight to a
+    file path the launcher itself owns and already places inside the same
+    session evidence directory (``SCOUT_CODING_WRITE_EVIDENCE_LOG``, process-
+    local Settings, never from a request field) sidesteps that dependency
+    entirely. A best-effort stdout echo is kept too, for direct/manual runs
+    where no such path is configured.
+    """
+    print(message, file=sys.stdout, flush=True)
+    if not settings.coding_write_evidence_log:
+        return
+    try:
+        with open(settings.coding_write_evidence_log, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(message + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        # Evidence logging must never fail the request it is describing.
+        pass
+
+
 def _create_write_file_or_raise(arguments: dict[str, Any], settings: Settings) -> None:
     """Validate and atomically create the file a Write tool call requested.
 
@@ -519,19 +532,17 @@ def _create_write_file_or_raise(arguments: dict[str, Any], settings: Settings) -
             worktree_root=worktree_root,
         )
     except WriteRejected as exc:
-        _evidence_logger.info(
-            "coding_write_rejected requested_path=%r reason=%s",
-            requested_path,
-            exc.reason,
+        _log_write_evidence(
+            f"coding_write_rejected requested_path={requested_path!r} reason={exc.reason}",
+            settings,
         )
         raise ProviderParseError(f"llama-server emitted an invalid Write call: {exc.reason}") from exc
 
     normalized = resolved.relative_to(worktree_root.resolve(strict=True)).as_posix()
-    _evidence_logger.info(
-        "coding_write_created requested_path=%r normalized_path=%s byte_count=%d",
-        requested_path,
-        normalized,
-        byte_count,
+    _log_write_evidence(
+        f"coding_write_created requested_path={requested_path!r} "
+        f"normalized_path={normalized} byte_count={byte_count}",
+        settings,
     )
 
 

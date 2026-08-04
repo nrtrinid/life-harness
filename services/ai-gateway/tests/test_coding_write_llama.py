@@ -387,29 +387,116 @@ def test_prose_resembling_a_write_call_remains_text_only(worktree: Path) -> None
 
 # --- evidence logging reaches session evidence -----------------------
 #
-# These spawn a real, separate `python -c` subprocess with its stdout piped,
-# mirroring exactly how the launcher actually runs ai-gateway (a fresh
-# process whose stdout is redirected to a session evidence file) -- not
-# caplog or capsys/capfd, both of which interact unreliably with a
-# module-level logging handler bound once at import time inside pytest's own
-# nested stdout-capture stack. This is the only way to honestly prove
-# evidence output survives to a real, freshly started process's stdout,
-# which is the actual, literal claim being made.
+# The launcher points SCOUT_CODING_WRITE_EVIDENCE_LOG at a file it already
+# owns inside the session evidence directory (see b70-agent.ps1). Evidence
+# is written directly to that file -- not relied upon to survive this
+# process's own stdout/stderr redirection, which a live launcher run proved
+# unreliable for output written shortly before this process is torn down.
+# A subprocess-based check backs up the secondary stdout echo used for
+# direct/manual runs with no evidence-log path configured.
 
 _AI_GATEWAY_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _run_write_evidence_subprocess(worktree: Path, *, arguments: dict[str, Any]) -> str:
+def test_successful_creation_writes_evidence_to_the_session_evidence_file(
+    worktree: Path, tmp_path: Path
+) -> None:
+    evidence_log = tmp_path / "write-evidence.log"
+    settings = _settings(worktree, coding_write_evidence_log=str(evidence_log))
+    _parse_non_stream(
+        _native_response(
+            message={
+                "content": "",
+                "tool_calls": [_write_call("src/core/logged.ts", "secret-content-marker")],
+            }
+        ),
+        _request(),
+        settings,
+    )
+    content = evidence_log.read_text(encoding="utf-8")
+    assert "coding_write_created" in content
+    assert "src/core/logged.ts" in content
+    assert "byte_count=" in content
+    assert "secret-content-marker" not in content
+
+
+def test_rejected_creation_writes_evidence_with_reason_to_the_session_evidence_file(
+    worktree: Path, tmp_path: Path
+) -> None:
+    evidence_log = tmp_path / "write-evidence.log"
+    settings = _settings(worktree, coding_write_evidence_log=str(evidence_log))
+    with pytest.raises(ProviderParseError):
+        _parse_non_stream(
+            _native_response(
+                message={
+                    "content": "",
+                    "tool_calls": [_write_call("src/core/scoring.ts", "clobbered")],
+                }
+            ),
+            _request(),
+            settings,
+        )
+    content = evidence_log.read_text(encoding="utf-8")
+    assert "coding_write_rejected" in content
+    assert "already exists" in content
+
+
+def test_multiple_writes_in_one_session_append_to_the_same_evidence_file(
+    worktree: Path, tmp_path: Path
+) -> None:
+    evidence_log = tmp_path / "write-evidence.log"
+    settings = _settings(worktree, coding_write_evidence_log=str(evidence_log))
+    request = _request()
+    _parse_non_stream(
+        _native_response(
+            message={"content": "", "tool_calls": [_write_call("src/core/one.ts", "1")]}
+        ),
+        request,
+        settings,
+    )
+    _parse_non_stream(
+        _native_response(
+            message={
+                "content": "",
+                "tool_calls": [_write_call("src/core/two.ts", "2", tool_id="native_write_2")],
+            }
+        ),
+        request,
+        settings,
+    )
+    lines = evidence_log.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2
+    assert "src/core/one.ts" in lines[0]
+    assert "src/core/two.ts" in lines[1]
+
+
+def test_no_evidence_log_configured_does_not_fail_the_write(worktree: Path) -> None:
+    # coding_write_evidence_log is optional; a direct/manual run without the
+    # launcher setting it must still succeed at creating the file.
+    settings = _settings(worktree, coding_write_evidence_log=None)
+    response = _parse_non_stream(
+        _native_response(
+            message={"content": "", "tool_calls": [_write_call("src/core/no_log.ts", "x")]}
+        ),
+        _request(),
+        settings,
+    )
+    assert response.stop_reason == "tool_use"
+    assert (worktree / "src" / "core" / "no_log.ts").read_text(encoding="utf-8") == "x"
+
+
+def test_evidence_also_echoes_to_a_real_subprocess_stdout_as_a_fallback(worktree: Path) -> None:
+    # Backs up the secondary stdout echo (used when no evidence-log path is
+    # configured) against a real, separate process -- not caplog/capsys,
+    # both of which attach their own handler regardless of what real output
+    # streams do, so neither can catch this the way a live run did.
     script = (
         "from dataclasses import replace\n"
         "from app.config import get_settings\n"
         "from app.providers.llama_server_coding import _create_write_file_or_raise\n"
         f"settings = replace(get_settings(), coding_worktree_root={str(worktree)!r})\n"
-        f"arguments = {arguments!r}\n"
-        "try:\n"
-        "    _create_write_file_or_raise(arguments, settings)\n"
-        "except Exception:\n"
-        "    pass\n"
+        "arguments = {'file_path': 'src/core/logged2.ts', 'content': 'secret-marker'}\n"
+        "_create_write_file_or_raise(arguments, settings)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -418,35 +505,8 @@ def _run_write_evidence_subprocess(worktree: Path, *, arguments: dict[str, Any])
         text=True,
         timeout=30,
     )
-    return result.stdout
-
-
-def test_successful_creation_logs_evidence_to_a_real_subprocess_stdout(worktree: Path) -> None:
-    out = _run_write_evidence_subprocess(
-        worktree,
-        arguments={"file_path": "src/core/logged.ts", "content": "secret-content-marker"},
-    )
-    assert "coding_write_created" in out
-    assert "src/core/logged.ts" in out
-    assert "byte_count=" in out
-    assert "secret-content-marker" not in out
-    assert (worktree / "src" / "core" / "logged.ts").read_text(encoding="utf-8") == (
-        "secret-content-marker"
-    )
-
-
-def test_rejected_creation_logs_evidence_with_reason_to_a_real_subprocess_stdout(
-    worktree: Path,
-) -> None:
-    out = _run_write_evidence_subprocess(
-        worktree,
-        arguments={"file_path": "src/core/scoring.ts", "content": "clobbered"},
-    )
-    assert "coding_write_rejected" in out
-    assert "already exists" in out
-    assert (worktree / "src" / "core" / "scoring.ts").read_text(encoding="utf-8") == (
-        "export const X = 1;\n"
-    )
+    assert "coding_write_created" in result.stdout
+    assert "secret-marker" not in result.stdout
 
 
 # --- tool-turn budget applies uniformly ------------------------------------
