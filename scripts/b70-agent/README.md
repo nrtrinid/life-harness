@@ -1,7 +1,8 @@
 # B70 direct agent launcher
 
-Open a bounded local Qwen coding session — Read, Edit, and (optionally) one exact
-approved test command — without any cloud model or orchestrator in the loop.
+Open a bounded local Qwen coding session — Read, Edit, create-only Write, and
+(optionally) one exact approved test command — without any cloud model or
+orchestrator in the loop.
 
 This must run on `DESKTOP-3DQ17ED` (SSH alias `b70`), not the laptop.
 
@@ -22,7 +23,7 @@ cd C:\Users\nicki\Projects\life-harness\scripts\b70-agent
     -ApprovedTestCommand 'python -m pytest services\ai-gateway\tests\test_specific_file.py -q'
 ```
 
-Omit `-ApprovedTestCommand` for a Read/Edit-only session. This opens Claude Code's
+Omit `-ApprovedTestCommand` for a Read/Edit/Write-only session. This opens Claude Code's
 normal interactive REPL, working directory fixed to the worktree, talking only to the
 local B70 route (`ACGW → ai-gateway → llama-server → Qwen3-Coder`). Exit Claude Code
 normally (`/exit` or Ctrl+D) to end the session; cleanup runs automatically.
@@ -35,8 +36,10 @@ add `-Prompt '<task text>'` to run non-interactively instead of opening the REPL
 Each run creates one directory under
 `C:\Users\nicki\Projects\life-harness-sessions\<timestamp>\` — outside every git
 repository — containing `session-config.json`, `session.stream.jsonl` (transcript),
-`session.diff`, `session-result.json`, service logs, and `cleanup.json`. The path is
-also printed at the end of the run.
+`session.diff`, `session-result.json`, service logs, `cleanup.json`, and (whenever the
+model calls Write) `write-evidence.log` — one line per create-only Write attempt,
+accepted or rejected, with its normalized path and byte count, never the file content
+itself. The path is also printed at the end of the run.
 
 ### Exiting safely
 
@@ -50,8 +53,14 @@ Code exits non-zero or is interrupted.
   worktree and (if supplied) this exact approved test command; reuses `llama-server`
   if it is already healthy (it is model-only and config-independent), otherwise starts
   it via the proven launch configuration.
-- Never commits or pushes. Never widens the tool set beyond `Read`, `Edit`, and the one
-  configured `Bash(<exact command>)`.
+- Never commits or pushes. Never widens the tool set beyond `Read`, `Edit`, `Write`, and
+  the one configured `Bash(<exact command>)`.
+- `Write` is create-only: it can add a new UTF-8 text file inside the bound worktree,
+  never overwrite, truncate, or replace an existing one. Enforced server-side in
+  ai-gateway (`app.coding_write_tool`), which resolves and confines the requested path
+  before performing the actual create itself with the OS's own atomic exclusive-create
+  semantics — not by trusting Claude Code's own (otherwise unrestricted, overwrite-
+  capable) native Write tool. Modifying an existing file still requires `Edit`.
 - Does not manage services beyond what it itself started for this session; a
   pre-existing, unrelated `llama-server` is left exactly as found.
 - Is not a general service manager, a Sprint Builder integration, or a persistent
