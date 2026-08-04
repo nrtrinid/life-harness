@@ -124,15 +124,15 @@ Describe 'Test-B70CleanWorktree' {
 }
 
 Describe 'ConvertTo-B70AllowedToolsArgument' {
-    It 'offers only Read,Edit when no test command is configured' {
-        ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $null | Should Be 'Read,Edit'
+    It 'offers Read,Edit,Write when no test command is configured' {
+        ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $null | Should Be 'Read,Edit,Write'
     }
     It 'scopes Bash to the exact approved command when one is configured' {
         $result = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand 'python -m pytest tests/test_x.py -q'
-        $result | Should Be 'Read,Edit,Bash(python -m pytest tests/test_x.py -q)'
+        $result | Should Be 'Read,Edit,Write,Bash(python -m pytest tests/test_x.py -q)'
     }
     It 'treats an empty string the same as no command' {
-        ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand '' | Should Be 'Read,Edit'
+        ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand '' | Should Be 'Read,Edit,Write'
     }
 }
 
@@ -198,7 +198,7 @@ Describe 'ConvertTo-B70ShellTransportCommand mirrors the Python-side wrapper exa
         $command = 'python -m pytest services/ai-gateway/tests/test_specific_file.py -q'
         $wrapped = ConvertTo-B70ShellTransportCommand -ApprovedTestCommand $command
         $result = ConvertTo-B70AllowedToolsArgument -ApprovedTestCommand $wrapped
-        $result | Should Be "Read,Edit,Bash(cmd.exe //c '$command')"
+        $result | Should Be "Read,Edit,Write,Bash(cmd.exe //c '$command')"
     }
 }
 
