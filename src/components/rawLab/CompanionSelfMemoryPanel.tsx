@@ -37,7 +37,7 @@ const SUBJECT_PLACEHOLDERS: Record<CompanionSelfMemorySubject, string> = {
   interaction_pattern:
     "Example: We keep looping creator/GPU mythology then pivot to tools.",
   user_preference:
-    "Example: Nick prefers emergent personality over scripted persona."
+    "Example: The user prefers emergent personality over a scripted persona."
 };
 
 type EditableProposal = RawLabSelfMemoryProposal;
