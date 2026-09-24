@@ -60,27 +60,27 @@ describe("matchCandidateWithCareerPack", () => {
     expect(neutral.roleRecipeId).toBeNull();
   });
 
-  it("matches FastAPI full-stack role to full_stack_backend", () => {
+  it("matches Node.js full-stack role to full_stack_backend", () => {
     const candidate = makeCandidate({
       company: "Startup",
       roleTitle: "Backend Engineer",
       description:
-        "Build FastAPI services, PostgreSQL schemas, Docker deployment, and Next.js dashboards."
+        "Build Node.js services, SQLite data stores, Docker deployment, and workflow dashboards."
     });
     const match = matchCandidateWithCareerPack(candidate, fixturePack, modulesWithPack());
     expect(match.roleRecipeId).toBe("full_stack_backend");
-    expect(match.matchedModuleIds).toContain("ev_tracker");
+    expect(match.matchedModuleIds).toContain("sample_automation_dashboard");
     expect(["strong", "mixed"]).toContain(match.fitTier);
   });
 
-  it("matches Northrop-shaped junior defense role with clearance eligible", () => {
+  it("matches a synthetic junior defense role with clearance eligible", () => {
     const candidate = makeCandidate({
-      company: "Northrop Grumman",
+      company: "Example Defense Co",
       roleTitle: "Software Engineer I",
       description:
         "Python and C++ on Linux. Security-minded development. U.S. citizen. Able to obtain Secret clearance. Defense aerospace environment."
     });
-    const match = matchCandidateWithCareerPack(candidate, fixturePack, modulesWithPack(), "Northrop Workday");
+    const match = matchCandidateWithCareerPack(candidate, fixturePack, modulesWithPack(), "Demo defense board");
     expect(["cyber_defense", "public_sector_it", "general_swe"]).toContain(match.roleRecipeId);
     expect(match.positiveSignals.some((s) => s.label.toLowerCase().includes("clearance"))).toBe(
       true
@@ -120,17 +120,17 @@ describe("matchCandidateWithCareerPack", () => {
     });
     const match = matchCandidateWithCareerPack(candidate, fixturePack, modulesWithPack());
     expect(match.roleRecipeId).toBe("ai_tooling_simulation");
-    expect(match.matchedModuleIds).toContain("the_charter");
+    expect(match.matchedModuleIds).toContain("example_scheduling_tool");
   });
 
   it("surfaces evidence gaps for matched modules", () => {
     const candidate = makeCandidate({
       company: "Startup",
       roleTitle: "Full Stack Engineer",
-      description: "FastAPI, Next.js, PostgreSQL, Docker."
+      description: "Node.js, SQLite, Docker, dashboard API."
     });
     const match = matchCandidateWithCareerPack(candidate, fixturePack, modulesWithPack());
-    expect(match.evidenceGaps.some((g) => g.moduleId === "ev_tracker")).toBe(true);
+    expect(match.evidenceGaps.some((g) => g.moduleId === "sample_automation_dashboard")).toBe(true);
   });
 
   it("batch matches candidates by id", () => {

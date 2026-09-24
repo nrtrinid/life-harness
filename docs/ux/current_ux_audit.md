@@ -446,7 +446,7 @@ The implemented product is a **local career command board** wrapped in a broader
 | **Prevents overload?** | Partial | 3 active cap enforced; Today UI overloads |
 | **Rewards tiny wins?** | Partial | XP notices + proof; easy to miss |
 
-**Scope-creep risk for Nick:** Progress locks and scout stats may trigger “optimize the system” instead of applying. Use-before-improve is correct product-side; UX should hide locks until near-unlock.
+**Scope-creep risk for the operator:** Progress locks and scout stats may trigger “optimize the system” instead of applying. Use-before-improve is correct product-side; UX should hide locks until near-unlock.
 
 ---
 
@@ -464,7 +464,7 @@ The implemented product is a **local career command board** wrapped in a broader
 - Single **Apply today** strip (one follow-up OR one paste OR one source review)
 - Application pipeline counts (e.g. “2 inbox · 1 waiting · 1 due”)
 - Post-apply proof prompt tied to application cards
-- Clear “what Nick should do before noon” vs “operator maintenance”
+- Clear “recommended near-term actions” vs “operator maintenance”
 
 ---
 

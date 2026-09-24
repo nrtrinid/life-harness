@@ -61,33 +61,33 @@ const ROLE_KEYWORDS: Record<string, string[]> = {
 const ROLE_NEGATIVE_KEYWORDS = ["senior", "staff", "principal", "10+ years", "active clearance required", "ts/sci required", "no new grads"];
 
 const MODULE_ROLE_TAGS: Record<string, RoleType[]> = {
-  ev_tracker: ["full_stack", "software", "data_finance", "cybersecurity"],
-  the_charter_ai_lab: ["software", "full_stack"],
-  network_security_lab: ["cybersecurity", "software", "it"],
-  auditwiseai: ["software", "cybersecurity", "full_stack"],
-  javafx_secure_user_management: ["software", "cybersecurity", "it"],
-  c_phone_directory: ["software", "it"],
-  cpp_modular_text_adventure: ["software"]
+  sample_automation_dashboard: ["full_stack", "software"],
+  demo_inventory_service: ["cybersecurity", "software", "it"],
+  example_scheduling_tool: ["software", "full_stack"],
+  sample_audit_tool: ["software", "cybersecurity", "full_stack"],
+  demo_access_control_app: ["software", "cybersecurity", "it"],
+  example_contact_directory: ["software", "it"],
+  sample_console_app: ["software"]
 };
 
 const MODULE_ORDER = [
-  "ev_tracker",
-  "the_charter_ai_lab",
-  "network_security_lab",
-  "auditwiseai",
-  "javafx_secure_user_management",
-  "c_phone_directory",
-  "cpp_modular_text_adventure"
+  "sample_automation_dashboard",
+  "demo_inventory_service",
+  "example_scheduling_tool",
+  "sample_audit_tool",
+  "demo_access_control_app",
+  "example_contact_directory",
+  "sample_console_app"
 ];
 
 const MODULE_KEYWORDS: Record<string, string[]> = {
-  ev_tracker: ["fastapi", "next.js", "postgresql", "supabase", "docker", "analytics", "auth"],
-  the_charter_ai_lab: ["python", "pytest", "simulation", "diagnostics", "yaml", "textual"],
-  network_security_lab: ["security", "wireshark", "ghidra", "gdb", "ctf", "linux"],
-  auditwiseai: ["audit", "rbac", "risk", "openai", "triage"],
-  javafx_secure_user_management: ["java", "javafx", "encryption", "rbac"],
-  c_phone_directory: ["c", "data structures", "file i/o"],
-  cpp_modular_text_adventure: ["c++", "oop", "game systems"]
+  sample_automation_dashboard: ["node.js", "sqlite", "docker", "dashboard", "api"],
+  demo_inventory_service: ["security", "logging", "access control", "documentation", "linux"],
+  example_scheduling_tool: ["scheduling", "testing", "diagnostics", "queues", "simulation"],
+  sample_audit_tool: ["audit", "rbac", "logging", "triage"],
+  demo_access_control_app: ["typescript", "access control", "forms", "rbac"],
+  example_contact_directory: ["go", "data structures", "file i/o"],
+  sample_console_app: ["typescript", "modular design", "testing"]
 };
 
 function normalizePath(path: string): string {
@@ -242,13 +242,13 @@ function moduleSummary(content: string, title: string, warnings: string[], sourc
 
 function placementForModule(moduleId: string, title: string, order: number): ResumeModulePlacement {
   const details: Record<string, string> = {
-    ev_tracker: "Next.js, FastAPI, Supabase, Docker",
-    the_charter_ai_lab: "Python, Pytest, YAML, Rich/Textual",
-    network_security_lab: "Python, Ghidra, GDB, Wireshark",
-    auditwiseai: "Python, OpenAI API, RBAC, audit logging",
-    javafx_secure_user_management: "Java, JavaFX, AES, RBAC",
-    c_phone_directory: "C, file I/O, data structures",
-    cpp_modular_text_adventure: "C++, OOP, modular game systems"
+    sample_automation_dashboard: "TypeScript, Node.js, SQLite, Docker",
+    demo_inventory_service: "Linux, logging, access control, documentation",
+    example_scheduling_tool: "Go, testing, scheduling, diagnostics",
+    sample_audit_tool: "TypeScript, RBAC, audit logging",
+    demo_access_control_app: "TypeScript, role-based access, forms",
+    example_contact_directory: "Go, file I/O, data structures",
+    sample_console_app: "TypeScript, modular application design, testing"
   };
   return {
     section: "projects",
@@ -302,15 +302,7 @@ function parseProjectOrder(content: string): string[] {
           .split("/")[0]
       )
     )
-    .map((id) => {
-      if (id === "the_charter") {
-        return "the_charter_ai_lab";
-      }
-      if (id === "network_security") {
-        return "network_security_lab";
-      }
-      return id;
-    });
+    .map((id) => id);
 }
 
 function extractCodeBlockAfter(content: string, heading: string): string | undefined {
@@ -351,7 +343,7 @@ function buildRoleRecipe(file: CareerSourceMarkdownFile, warnings: string[]): Ca
     summaryAngle,
     targetKeywords: ROLE_KEYWORDS[id] ?? [],
     negativeKeywords: ROLE_NEGATIVE_KEYWORDS,
-    preferredModuleIds: preferredModuleIds.length > 0 ? preferredModuleIds : ["ev_tracker"],
+    preferredModuleIds: preferredModuleIds.length > 0 ? preferredModuleIds : ["sample_automation_dashboard"],
     secondaryModuleIds: MODULE_ORDER.filter((moduleId) => !preferredModuleIds.includes(moduleId)).slice(0, 3),
     skillsToEmphasize,
     bulletsToPrefer,
@@ -363,25 +355,25 @@ function buildRoleRecipe(file: CareerSourceMarkdownFile, warnings: string[]): Ca
 
 function buildEducationModule(warnings: string[]): CareerPackResumeModule {
   return {
-    id: "asu_computer_science",
-    title: "Arizona State University - B.S. Computer Science",
+    id: "example_state_university",
+    title: "Example State University - B.S. Computer Science",
     category: "education",
-    summary: "B.S. Computer Science with cybersecurity emphasis.",
-    tags: ["software", "cybersecurity", "education"],
-    skills: ["Computer Science", "Cybersecurity", "Software Engineering"],
-    bullets: ["Cybersecurity emphasis; GPA should be confirmed before final resume use."],
-    bestFor: ["software", "cybersecurity", "it", "full_stack"],
-    proof: ["Source inventory notes GPA inconsistency to verify."],
+    summary: "Synthetic computer science education fixture for public pack generation.",
+    tags: ["software", "education"],
+    skills: ["Computer Science", "Software Testing", "Data Modeling"],
+    bullets: ["Synthetic education record used only for deterministic public demos."],
+    bestFor: ["software", "it", "full_stack"],
+    proof: ["Synthetic fixture; no real transcript or GPA data."],
     sourceFiles: ["source_inventory.md"],
     confidence: "medium",
-    claimsToAvoid: ["Do not publish GPA until 3.31 vs 3.32 is confirmed."],
-    metricsToGather: ["Confirm final GPA: 3.31 vs 3.32."],
+    claimsToAvoid: ["Do not present synthetic education as a real credential."],
+    metricsToGather: [],
     isActive: true,
     resumePlacement: {
       section: "education",
-      heading: "Arizona State University",
-      detail: "B.S. Computer Science, Cybersecurity Emphasis",
-      date: "2026",
+      heading: "Example State University",
+      detail: "B.S. Computer Science (Synthetic Fixture)",
+      date: "Demo graduation",
       order: 0
     }
   };
@@ -396,7 +388,7 @@ function buildSkillsModule(files: CareerSourceMarkdownFile[], warnings: string[]
     category: "skill_cluster",
     summary: "Canonical technical skills block extracted from career-source.",
     tags: ["software", "full_stack", "cybersecurity", "data_finance"],
-    skills: [...new Set(generalSkills.length > 0 ? generalSkills : ["Python", "TypeScript", "FastAPI", "React", "PostgreSQL", "Linux"])].slice(0, 30),
+    skills: [...new Set(generalSkills.length > 0 ? generalSkills : ["TypeScript", "Go", "SQLite", "Git", "Linux", "Testing"])].slice(0, 30),
     bullets: [],
     bestFor: ["software", "full_stack", "cybersecurity", "data_finance", "it"],
     proof: ["Source-backed skills block from bullet_banks/summaries_and_skills.md."],
@@ -416,48 +408,48 @@ function buildSkillsModule(files: CareerSourceMarkdownFile[], warnings: string[]
 function buildExperienceModules(warnings: string[]): CareerPackResumeModule[] {
   return [
     {
-      id: "legoland_robotics",
-      title: "LEGOLAND California - Robotics / Guest Operations",
+      id: "example_retail_associate",
+      title: "Example Retail Associate",
       category: "experience",
-      summary: "Customer-facing robotics and high-traffic operations experience.",
-      tags: ["operations", "communication", "robotics", "it"],
-      skills: ["Communication", "Operations", "Teamwork", "Robotics"],
-      bullets: ["Supported guest-facing robotics experiences and coordinated with teams under live operational pressure."],
+      summary: "Synthetic customer-service experience used for public fixture behavior.",
+      tags: ["operations", "communication", "teamwork"],
+      skills: ["Communication", "Operations", "Teamwork"],
+      bullets: ["Assisted fictional customers and coordinated routine handoffs in demo scenarios."],
       bestFor: ["it", "other"],
-      proof: ["Referenced by current resume inventory."],
-      sourceFiles: ["source_inventory.md", "MASTER_RESUME.md"],
+      proof: ["Synthetic experience fixture."],
+      sourceFiles: ["source_inventory.md"],
       confidence: "medium",
       claimsToAvoid: [],
       metricsToGather: [],
       isActive: true,
       resumePlacement: {
         section: "additional_experience",
-        heading: "LEGOLAND California",
-        detail: "Robotics / Guest Operations",
-        date: "2023-2024",
+        heading: "Example Retail Associate",
+        detail: "Synthetic customer service and operations",
+        date: "Demo experience",
         order: 10
       }
     },
     {
-      id: "soda_student_org",
-      title: "Software Developers Association - Student Involvement",
+      id: "sample_support_assistant",
+      title: "Sample Technical Support Assistant",
       category: "experience",
-      summary: "Software community and extracurricular involvement.",
-      tags: ["software", "community", "leadership"],
-      skills: ["Collaboration", "Software Development", "Communication"],
-      bullets: ["Participated in software-focused student community and project-oriented career development activities."],
-      bestFor: ["software", "full_stack", "other"],
-      proof: ["Referenced by current resume inventory."],
-      sourceFiles: ["source_inventory.md", "MASTER_RESUME.md"],
+      summary: "Synthetic troubleshooting and documentation experience.",
+      tags: ["support", "documentation", "teamwork"],
+      skills: ["Troubleshooting", "Documentation", "Communication"],
+      bullets: ["Triaged fictional support requests and documented repeatable sample resolutions."],
+      bestFor: ["software", "it", "other"],
+      proof: ["Synthetic experience fixture."],
+      sourceFiles: ["source_inventory.md"],
       confidence: "medium",
       claimsToAvoid: [],
       metricsToGather: [],
       isActive: true,
       resumePlacement: {
         section: "additional_experience",
-        heading: "Software Developers Association",
-        detail: "Student Involvement",
-        date: "2024-2026",
+        heading: "Sample Technical Support Assistant",
+        detail: "Synthetic troubleshooting and documentation",
+        date: "Demo experience",
         order: 20
       }
     }
@@ -485,13 +477,7 @@ function buildClaimsSafety(files: CareerSourceMarkdownFile[], warnings: string[]
 
 function moduleIdFromMetricHeading(heading: string): string {
   const id = slugify(heading);
-  if (id === "the_charter") {
-    return "the_charter_ai_lab";
-  }
-  if (id === "older_projects") {
-    return "cpp_modular_text_adventure";
-  }
-  return id === "general_profile" ? "asu_computer_science" : id;
+  return id === "general_profile" ? "example_state_university" : id;
 }
 
 function buildMetrics(files: CareerSourceMarkdownFile[], warnings: string[]): CareerPackMetricToGather[] {
@@ -571,12 +557,12 @@ function buildPositioning(files: CareerSourceMarkdownFile[], warnings: string[])
       .map((line) => safeText(line, warnings, "bullet_banks/summaries_and_skills.md"))
       .filter(Boolean)
       .join(" ") ||
-    "Recent B.S. Computer Science graduate with software, security, and full-stack project experience.";
+    "Synthetic software candidate fixture used for public career-pack demonstrations.";
   return {
-    headline: "Source-backed software, security, and full-stack resume pack",
+    headline: "Synthetic public career-source fixture",
     summary,
     currentPositioning: readme ? bulletLines(section(readme.content, "Current positioning"), warnings, readme.path).slice(0, 6) : [],
-    bestDefaultProjectOrder: ["ev_tracker", "the_charter_ai_lab", "network_security_lab", "auditwiseai"],
+    bestDefaultProjectOrder: ["sample_automation_dashboard", "demo_inventory_service", "example_scheduling_tool", "sample_audit_tool"],
     defaultResumeFormula: [
       "Header",
       "Summary / Technical Profile",
@@ -617,7 +603,7 @@ function buildMatchingHints(roleRecipes: CareerPackRoleRecipe[], resumeModules: 
     })),
     weakFitWarnings: ROLE_NEGATIVE_KEYWORDS.map((signal) => ({
       signal,
-      reason: "Caution signal for the current early-career resume positioning."
+      reason: "Caution signal for the synthetic fixture role-fit positioning."
     }))
   };
 }

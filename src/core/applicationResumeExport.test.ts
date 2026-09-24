@@ -45,11 +45,11 @@ describe("application resume export", () => {
     ]);
     expect(result.draft.skills.map((group) => group.label)).toEqual(["Technical"]);
     expect(result.draft.projects.map((entry) => entry.title)).toEqual([
-      "Life Harness / Local Scout",
-      "EV Tracker / Kalshi Market Tooling"
+      "Example Scheduling Tool",
+      "Sample Automation Dashboard"
     ]);
     expect(result.draft.additionalExperience.map((entry) => entry.title)).toEqual([
-      "Legoland Robotics / Customer-Facing Operations"
+      "Example Retail Associate"
     ]);
   });
 

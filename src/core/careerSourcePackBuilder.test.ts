@@ -11,97 +11,97 @@ function fixtureFiles(extra: CareerSourceMarkdownFile[] = []): CareerSourceMarkd
 
 ## Current positioning
 
-1. **EV Tracker** - full-stack analytics.
-2. **The Charter** - simulation diagnostics.`
+1. **Sample Automation Dashboard** - workflow demo.
+2. **Example Scheduling Tool** - scheduling diagnostics.`
     },
     {
       path: "source_inventory.md",
       content: `# Source Inventory
 
-## Important inconsistencies to verify
+## Fixture policy
 
-- GPA: older files use 3.31; latest current draft uses 3.32.`
+- Public test data is synthetic and intentionally excludes real GPA, employer, and school history.`
     },
     {
-      path: "projects/ev_tracker.md",
-      content: `# EV Tracker - Live-Market Analytics & Risk Platform
+      path: "projects/sample_automation_dashboard.md",
+      content: `# Sample Automation Dashboard
 
 ## Best 3-bullet resume version
 
-- Built a full-stack analytics platform using Next.js, FastAPI, Supabase, PostgreSQL, and Docker.
-- Engineered an odds pipeline integrating external APIs and scheduled board publishing.
+- Built a synthetic workflow dashboard using TypeScript, Node.js, SQLite, and Docker.
+- Engineered mock API ingestion and deterministic board publishing.
 
 ## Claims to avoid
 
-- Do not claim exact users without verified metrics.
+- Do not claim production usage without fixture evidence.
 
 ## Metrics to gather
 
-- Beta testers invited.
-- Scheduler job success rate.
+- Demo scenarios covered.
+- Scheduled fixture runs completed.
 
 ## Evidence source
 
 - README.md
-- backend/main.py`
+- src/demo.ts`
     },
     {
-      path: "projects/the_charter_ai_lab.md",
-      content: `# The Charter - AI Simulation & Diagnostics Lab
+      path: "projects/example_scheduling_tool.md",
+      content: `# Example Scheduling Tool
 
 ## Best 3-bullet resume version
 
-- Built Python simulations with Pytest, YAML content, and diagnostics.
+- Built deterministic scheduling workflows with Go, queues, tests, and diagnostics.
 
 ## Claims to avoid
 
-- Do not claim production ML.`
+- Do not claim production service usage.`
     },
     {
-      path: "projects/network_security_lab.md",
-      content: `# Network Security & Offensive Operations Laboratory
+      path: "projects/demo_inventory_service.md",
+      content: `# Demo Inventory Service
 
 ## Best default bullets
 
-- Completed controlled CTF challenges across web, network, and binary exploitation.
+- Implemented role-based access and audit logging for fictional inventory records.
 
 ## Claims to avoid
 
-- Do not imply professional red-team experience.`
+- Do not imply professional security operations experience.`
     },
     {
-      path: "projects/auditwiseai.md",
-      content: `# AuditWiseAI
+      path: "projects/sample_audit_tool.md",
+      content: `# Sample Audit Tool
 
 ## Best default bullets
 
-- Built audit-risk triage workflows with RBAC and structured logs.`
+- Built synthetic audit-triage workflows with RBAC and structured logs.`
     },
     {
       path: "roles/general_swe.md",
-      content: `# General SWE / New Grad Resume Recipe
+      content: `# General SWE / Entry Level Resume Recipe
 
 ## Target story
 
-Builder who can ship and test software.
+Synthetic candidate who can ship and test software.
 
 ## Project order
 
-1. EV Tracker
-2. The Charter / AI Simulation & Diagnostics Lab
-3. Network Security Lab
+1. Sample Automation Dashboard
+2. Example Scheduling Tool
+3. Demo Inventory Service
 
 ## Summary
 
 \`\`\`text
-Recent CS graduate with software project experience.
+Synthetic software fixture with demo project experience.
 \`\`\`
 
 ## Skills
 
 \`\`\`text
-Languages: Python, TypeScript, SQL
-Backend & Data: FastAPI, PostgreSQL, Docker
+Languages: TypeScript, Go, SQL
+Backend & Data: Node.js, SQLite, Docker
 \`\`\`
 
 ## Recommended bullets
@@ -114,19 +114,19 @@ Backend & Data: FastAPI, PostgreSQL, Docker
 
 ## Project order
 
-1. Network Security Lab
-2. EV Tracker
+1. Demo Inventory Service
+2. Sample Automation Dashboard
 
 ## Summary
 
 \`\`\`text
-Clearance-eligible CS graduate with secure software experience.
+Synthetic security fixture with controlled software examples.
 \`\`\`
 
 ## Skills
 
 \`\`\`text
-Security: Wireshark, Ghidra, GDB
+Security: Linux, Logging, Access Control
 \`\`\``
     },
     {
@@ -136,44 +136,44 @@ Security: Wireshark, Ghidra, GDB
 ## Summary options
 
 \`\`\`text
-Recent CS graduate with full-stack and security-aware software experience.
+Synthetic software fixture with testing and documentation examples.
 \`\`\`
 
 ## Skills blocks
 
 \`\`\`text
-Languages: Python, TypeScript, Java
-Backend & Data: FastAPI, PostgreSQL, Docker
+Languages: TypeScript, Go, SQL
+Backend & Data: Node.js, SQLite, Docker
 \`\`\``
     },
     {
       path: "notes/claims_to_avoid.md",
       content: `# Claims To Avoid
 
-- Do not add exact users without verified metrics.
-- Do not imply professional red-team work.`
+- Do not add usage metrics without fixture evidence.
+- Do not imply professional security operations work.`
     },
     {
       path: "notes/metrics_to_gather.md",
       content: `# Metrics To Gather
 
-## EV Tracker
+## Sample Automation Dashboard
 
-- Number of beta testers invited.
+- Number of demo scenarios covered.
 
-## The Charter
+## Example Scheduling Tool
 
-- Full Pytest result with long timeout.`
+- Deterministic fixture test result.`
     },
     {
       path: "notes/interview_story_bank.md",
       content: `# Interview Story Bank
 
-## EV Tracker - Multi-tenant auth
+## Sample Automation Dashboard - Access control demo
 
-- Situation: The app stores user-owned analytics data.
-- Action: Added auth and user scoping.
-- Result: Authenticated workflows are user-scoped.`
+- Situation: Fictional demo records required isolated access.
+- Action: Added role checks and scoped sample records.
+- Result: Synthetic workflows stayed isolated by role.`
     },
     ...extra
   ];
@@ -194,29 +194,29 @@ describe("buildCareerSourcePackFromMarkdown", () => {
     const moduleIds = result.pack.resumeModules.map((module) => module.id);
     expect(moduleIds).toEqual(
       expect.arrayContaining([
-        "asu_computer_science",
+        "example_state_university",
         "technical_skills_general",
-        "ev_tracker",
-        "the_charter_ai_lab",
-        "network_security_lab",
-        "auditwiseai",
-        "legoland_robotics",
-        "soda_student_org"
+        "sample_automation_dashboard",
+        "example_scheduling_tool",
+        "demo_inventory_service",
+        "sample_audit_tool",
+        "example_retail_associate",
+        "sample_support_assistant"
       ])
     );
     expect(result.pack.roleRecipes.map((recipe) => recipe.id)).toEqual(
       expect.arrayContaining(["general_swe", "cyber_defense"])
     );
     expect(result.pack.roleRecipes.find((recipe) => recipe.id === "general_swe")?.preferredModuleIds).toEqual([
-      "ev_tracker",
-      "the_charter_ai_lab",
-      "network_security_lab"
+      "sample_automation_dashboard",
+      "example_scheduling_tool",
+      "demo_inventory_service"
     ]);
     expect(result.pack.claimsSafety.globalClaimsToAvoid.length).toBeGreaterThan(0);
-    expect(result.pack.metricsToGather.some((metric) => metric.moduleId === "ev_tracker")).toBe(true);
+    expect(result.pack.metricsToGather.some((metric) => metric.moduleId === "sample_automation_dashboard")).toBe(true);
     expect(result.pack.interviewStories[0]).toMatchObject({
-      id: "ev_tracker_multi_tenant_auth",
-      title: "EV Tracker - Multi-tenant auth"
+      id: "sample_automation_dashboard_access_control_demo",
+      title: "Sample Automation Dashboard - Access control demo"
     });
   });
 
@@ -234,10 +234,10 @@ describe("buildCareerSourcePackFromMarkdown", () => {
     if (!parsed.ok) {
       return;
     }
-    const evTracker = parsed.pack.resumeModules.find((module) => module.id === "ev_tracker");
-    expect(evTracker?.resumePlacement).toMatchObject({
+    const automationDashboard = parsed.pack.resumeModules.find((module) => module.id === "sample_automation_dashboard");
+    expect(automationDashboard?.resumePlacement).toMatchObject({
       section: "projects",
-      heading: "EV Tracker - Live-Market Analytics & Risk Platform",
+      heading: "Sample Automation Dashboard",
       order: 10
     });
   });

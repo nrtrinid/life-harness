@@ -52,7 +52,7 @@ describe("careerSourcePackLocal", () => {
     expect(
       isPlaceholderCareerSource([
         { path: "README.md", content: "# Root" },
-        { path: "projects/ev_tracker.md", content: "# EV Tracker" }
+        { path: "projects/sample_automation_dashboard.md", content: "# Sample Automation Dashboard" }
       ])
     ).toBe(false);
   });
@@ -100,7 +100,7 @@ describe("career pack dogfood chain", () => {
     expect(pack?.resumeModules.length).toBeGreaterThan(0);
     expect(pack?.roleRecipes.length).toBeGreaterThan(0);
     expect(pack?.interviewStories.length).toBeGreaterThan(0);
-    expect(imported.state.resumeModules.some((module) => module.id === "ev_tracker")).toBe(true);
+    expect(imported.state.resumeModules.some((module) => module.id === "sample_automation_dashboard")).toBe(true);
     expect(countCareerPackSections(pack!).resumeModules).toBe(pack!.resumeModules.length);
   });
 
@@ -111,13 +111,13 @@ describe("career pack dogfood chain", () => {
       return;
     }
 
-    const selectedModuleIds = ["ev_tracker", "network_security_lab", "the_charter"];
+    const selectedModuleIds = ["sample_automation_dashboard", "demo_inventory_service", "example_scheduling_tool"];
     const packet: ResumeDraftPacket = {
       createdAt: "2026-06-12T00:00:00.000Z",
       sourceCandidateId: "candidate-1",
       company: "Fixture Co",
       roleTitle: "Software Engineer",
-      resumeAngle: "Security-aware full-stack engineer.",
+      resumeAngle: "Synthetic full-stack fixture.",
       selectedModuleIds,
       sectionCoverage: ["projects"],
       missingEvidence: [],
@@ -168,16 +168,16 @@ describe("career pack dogfood chain", () => {
       files: [
         {
           path: "README.md",
-          content: "# Career Source\n\n## Current positioning\n\n1. **EV Tracker** - analytics."
+          content: "# Career Source\n\n## Current positioning\n\n1. **Sample Automation Dashboard** - analytics."
         },
         {
-          path: "projects/ev_tracker.md",
-          content: `# EV Tracker
+          path: "projects/sample_automation_dashboard.md",
+          content: `# Sample Automation Dashboard
 
 ## Best 3-bullet resume version
 
-- Built a full-stack analytics platform.
-- Integrated external APIs.
+- Built a synthetic workflow dashboard.
+- Integrated mock APIs.
 
 ## Claims to avoid
 
@@ -189,7 +189,7 @@ describe("career pack dogfood chain", () => {
 
 ## Preferred modules
 
-- ev_tracker`
+- sample_automation_dashboard`
         }
       ],
       generatedAt: "2026-06-12T00:00:00.000Z"

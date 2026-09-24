@@ -1,157 +1,383 @@
 {
   "careerPositioning": {
-    "headline": "Synthetic test graduate — full-stack and security-aware software",
-    "summary": "Fixture pack for unit tests only. No real PII.",
-    "currentPositioning": ["New grad software engineer", "Security-aware builder"],
-    "bestDefaultProjectOrder": ["ev_tracker", "network_security_lab", "the_charter"],
-    "defaultResumeFormula": ["Header", "Skills", "Projects"],
-    "privacyNotes": ["Synthetic fixture — not for production use."]
+    "headline": "Synthetic demo candidate — software fixture",
+    "summary": "Fixture pack for unit tests only. All candidate data is fictional.",
+    "currentPositioning": [
+      "Synthetic software fixture",
+      "Demo application profile"
+    ],
+    "bestDefaultProjectOrder": [
+      "sample_automation_dashboard",
+      "demo_inventory_service",
+      "example_scheduling_tool"
+    ],
+    "defaultResumeFormula": [
+      "Header",
+      "Skills",
+      "Projects"
+    ],
+    "privacyNotes": [
+      "Synthetic fixture — not for production use."
+    ]
   },
   "resumeModules": [
     {
-      "id": "ev_tracker",
-      "title": "EV Tracker",
+      "id": "sample_automation_dashboard",
+      "title": "Sample Automation Dashboard",
       "category": "project",
-      "summary": "Full-stack analytics platform with FastAPI and Next.js.",
-      "tags": ["full_stack", "software", "data_finance"],
-      "skills": ["Python", "FastAPI", "TypeScript", "Next.js", "PostgreSQL", "Docker"],
-      "bullets": [
-        "Built a full-stack analytics platform with authenticated workflows.",
-        "Integrated external APIs and calculated expected value metrics."
+      "summary": "Synthetic workflow dashboard with Node.js and SQLite.",
+      "tags": [
+        "full_stack",
+        "software"
       ],
-      "bestFor": ["software", "full_stack", "data_finance"],
-      "proof": ["Fixture proof note"],
-      "sourceFiles": ["projects/ev_tracker.md"],
+      "skills": [
+        "TypeScript",
+        "Node.js",
+        "SQLite",
+        "Docker"
+      ],
+      "bullets": [
+        "Built a synthetic workflow dashboard with authenticated demo routes.",
+        "Integrated mock APIs and deterministic fixture data."
+      ],
+      "bestFor": [
+        "software",
+        "full_stack"
+      ],
+      "proof": [
+        "Fixture proof note"
+      ],
+      "sourceFiles": [
+        "projects/sample_automation_dashboard.md"
+      ],
       "confidence": "high",
-      "claimsToAvoid": ["enterprise-scale without metrics"],
-      "metricsToGather": ["Beta user count"],
+      "claimsToAvoid": [
+        "production-scale claims without evidence"
+      ],
+      "metricsToGather": [
+        "Demo scenario count"
+      ],
       "isActive": true
     },
     {
-      "id": "network_security_lab",
-      "title": "Network Security Lab",
+      "id": "demo_inventory_service",
+      "title": "Demo Inventory Service",
       "category": "project",
-      "summary": "CTF and offensive security lab work.",
-      "tags": ["cybersecurity", "software"],
-      "skills": ["Python", "Wireshark", "Linux", "Security"],
-      "bullets": [
-        "Completed CTF challenges across web and network exploitation.",
-        "Analyzed packet captures for protocol anomalies."
+      "summary": "Synthetic inventory service with audit logging and access-control examples.",
+      "tags": [
+        "software",
+        "cybersecurity"
       ],
-      "bestFor": ["cybersecurity", "software"],
+      "skills": [
+        "Linux",
+        "Logging",
+        "Access Control",
+        "Documentation"
+      ],
+      "bullets": [
+        "Implemented role-based access checks in a fictional inventory service.",
+        "Recorded synthetic audit events for deterministic test scenarios."
+      ],
+      "bestFor": [
+        "cybersecurity",
+        "software",
+        "it"
+      ],
       "proof": [],
-      "sourceFiles": ["projects/network_security_lab.md"],
+      "sourceFiles": [
+        "projects/demo_inventory_service.md"
+      ],
       "confidence": "high",
-      "claimsToAvoid": ["professional red team experience"],
+      "claimsToAvoid": [
+        "professional security operations experience"
+      ],
       "metricsToGather": [],
       "isActive": true
     },
     {
-      "id": "the_charter",
-      "title": "The Charter Simulation Lab",
+      "id": "example_scheduling_tool",
+      "title": "Example Scheduling Tool",
       "category": "project",
-      "summary": "AI simulation and diagnostics tooling in Python.",
-      "tags": ["software", "full_stack"],
-      "skills": ["Python", "Pytest", "Simulation", "OpenAI API"],
-      "bullets": [
-        "Developed deterministic simulations for evaluating AI decision policies.",
-        "Built diagnostics tooling with structured test harnesses."
+      "summary": "Synthetic scheduling and diagnostics service for deterministic tests.",
+      "tags": [
+        "software",
+        "full_stack"
       ],
-      "bestFor": ["software", "full_stack"],
+      "skills": [
+        "Go",
+        "Testing",
+        "Queues",
+        "Diagnostics"
+      ],
+      "bullets": [
+        "Developed a fictional scheduling workflow for queue demonstrations.",
+        "Built diagnostics with deterministic test fixtures."
+      ],
+      "bestFor": [
+        "software",
+        "full_stack"
+      ],
       "proof": [],
-      "sourceFiles": ["projects/the_charter.md"],
+      "sourceFiles": [
+        "projects/example_scheduling_tool.md"
+      ],
       "confidence": "medium",
-      "claimsToAvoid": ["production ML platform"],
-      "metricsToGather": ["Full pytest suite pass"],
+      "claimsToAvoid": [
+        "production service claims"
+      ],
+      "metricsToGather": [
+        "Fixture test pass"
+      ],
       "isActive": true
     }
   ],
   "roleRecipes": [
     {
       "id": "general_swe",
-      "title": "General SWE / New Grad",
-      "roleTypes": ["software"],
-      "summaryAngle": "Builder who can ship and test software.",
-      "targetKeywords": ["software engineer", "new grad", "junior", "entry-level", "python", "typescript"],
-      "negativeKeywords": ["senior", "staff", "principal", "10+ years"],
-      "preferredModuleIds": ["ev_tracker", "the_charter"],
-      "secondaryModuleIds": ["network_security_lab"],
-      "skillsToEmphasize": ["Python", "TypeScript"],
-      "bulletsToPrefer": ["Built a full-stack analytics platform with authenticated workflows."],
-      "claimsToAvoid": ["unsupported metrics"],
-      "fitNotes": ["Default broad SWE angle."],
-      "sourceFiles": ["roles/general_swe.md"]
+      "title": "General SWE / Entry Level",
+      "roleTypes": [
+        "software"
+      ],
+      "summaryAngle": "Synthetic fixture demonstrating software delivery and tests.",
+      "targetKeywords": [
+        "software engineer",
+        "junior",
+        "entry-level",
+        "typescript",
+        "testing"
+      ],
+      "negativeKeywords": [
+        "senior",
+        "staff",
+        "principal",
+        "10+ years"
+      ],
+      "preferredModuleIds": [
+        "sample_automation_dashboard",
+        "example_scheduling_tool"
+      ],
+      "secondaryModuleIds": [
+        "demo_inventory_service"
+      ],
+      "skillsToEmphasize": [
+        "TypeScript",
+        "Testing"
+      ],
+      "bulletsToPrefer": [
+        "Built a synthetic workflow dashboard with authenticated demo routes."
+      ],
+      "claimsToAvoid": [
+        "unsupported metrics"
+      ],
+      "fitNotes": [
+        "Default broad software fixture angle."
+      ],
+      "sourceFiles": [
+        "roles/general_swe.md"
+      ]
     },
     {
       "id": "full_stack_backend",
       "title": "Full Stack / Backend",
-      "roleTypes": ["software", "full_stack"],
-      "summaryAngle": "APIs, auth, databases, deployment.",
-      "targetKeywords": ["fastapi", "backend", "full stack", "api", "postgresql", "docker"],
-      "negativeKeywords": ["principal", "staff"],
-      "preferredModuleIds": ["ev_tracker"],
-      "secondaryModuleIds": ["the_charter"],
-      "skillsToEmphasize": ["FastAPI", "PostgreSQL"],
-      "bulletsToPrefer": ["Built a full-stack analytics platform with authenticated workflows."],
+      "roleTypes": [
+        "software",
+        "full_stack"
+      ],
+      "summaryAngle": "APIs, data stores, deployment, and testing.",
+      "targetKeywords": [
+        "node.js",
+        "backend",
+        "full stack",
+        "api",
+        "sqlite",
+        "docker"
+      ],
+      "negativeKeywords": [
+        "principal",
+        "staff"
+      ],
+      "preferredModuleIds": [
+        "sample_automation_dashboard"
+      ],
+      "secondaryModuleIds": [
+        "example_scheduling_tool"
+      ],
+      "skillsToEmphasize": [
+        "Node.js",
+        "SQLite"
+      ],
+      "bulletsToPrefer": [
+        "Built a synthetic workflow dashboard with authenticated demo routes."
+      ],
       "claimsToAvoid": [],
       "fitNotes": [],
-      "sourceFiles": ["roles/full_stack_backend.md"]
+      "sourceFiles": [
+        "roles/full_stack_backend.md"
+      ]
     },
     {
       "id": "cyber_defense",
       "title": "Cyber Defense",
-      "roleTypes": ["cybersecurity", "software"],
-      "summaryAngle": "Security engineering and defensive tooling.",
-      "targetKeywords": ["security", "cybersecurity", "vulnerability", "incident", "linux", "clearance"],
-      "negativeKeywords": ["principal", "10+ years"],
-      "preferredModuleIds": ["network_security_lab", "ev_tracker"],
+      "roleTypes": [
+        "cybersecurity",
+        "software"
+      ],
+      "summaryAngle": "Security controls, logging, and documentation.",
+      "targetKeywords": [
+        "security",
+        "cybersecurity",
+        "logging",
+        "linux",
+        "access control",
+        "defense"
+      ],
+      "negativeKeywords": [
+        "principal",
+        "10+ years"
+      ],
+      "preferredModuleIds": [
+        "demo_inventory_service",
+        "sample_automation_dashboard"
+      ],
       "secondaryModuleIds": [],
-      "skillsToEmphasize": ["Security", "Linux"],
-      "bulletsToPrefer": ["Completed CTF challenges across web and network exploitation."],
-      "claimsToAvoid": ["professional red team"],
+      "skillsToEmphasize": [
+        "Linux",
+        "Documentation"
+      ],
+      "bulletsToPrefer": [
+        "Implemented role-based access checks in a fictional inventory service."
+      ],
+      "claimsToAvoid": [
+        "professional security operations experience"
+      ],
       "fitNotes": [],
-      "sourceFiles": ["roles/cyber_defense.md"]
+      "sourceFiles": [
+        "roles/cyber_defense.md"
+      ]
     },
     {
       "id": "ai_tooling_simulation",
       "title": "AI Tooling / Simulation",
-      "roleTypes": ["software", "full_stack"],
-      "summaryAngle": "Simulation, testing, and diagnostics.",
-      "targetKeywords": ["simulation", "ai", "llm", "testing", "diagnostics", "pytest"],
-      "negativeKeywords": ["principal"],
-      "preferredModuleIds": ["the_charter"],
+      "roleTypes": [
+        "software",
+        "full_stack"
+      ],
+      "summaryAngle": "Scheduling, testing, and diagnostics.",
+      "targetKeywords": [
+        "simulation",
+        "scheduling",
+        "testing",
+        "diagnostics",
+        "queues"
+      ],
+      "negativeKeywords": [
+        "principal"
+      ],
+      "preferredModuleIds": [
+        "example_scheduling_tool"
+      ],
       "secondaryModuleIds": [],
-      "skillsToEmphasize": ["Python", "Pytest"],
-      "bulletsToPrefer": ["Developed deterministic simulations for evaluating AI decision policies."],
+      "skillsToEmphasize": [
+        "Go",
+        "Testing"
+      ],
+      "bulletsToPrefer": [
+        "Built diagnostics with deterministic test fixtures."
+      ],
       "claimsToAvoid": [],
       "fitNotes": [],
-      "sourceFiles": ["roles/ai_tooling_simulation.md"]
+      "sourceFiles": [
+        "roles/ai_tooling_simulation.md"
+      ]
     },
     {
       "id": "public_sector_it",
       "title": "Public Sector IT",
-      "roleTypes": ["it", "cybersecurity"],
-      "summaryAngle": "Government IT and documentation.",
-      "targetKeywords": ["government", "public sector", "it analyst", "county", "documentation"],
-      "negativeKeywords": ["principal", "staff"],
-      "preferredModuleIds": ["network_security_lab"],
+      "roleTypes": [
+        "it",
+        "cybersecurity"
+      ],
+      "summaryAngle": "Documentation, support, and controlled system operations.",
+      "targetKeywords": [
+        "government",
+        "public sector",
+        "it analyst",
+        "documentation",
+        "support"
+      ],
+      "negativeKeywords": [
+        "principal",
+        "staff"
+      ],
+      "preferredModuleIds": [
+        "demo_inventory_service"
+      ],
       "secondaryModuleIds": [],
-      "skillsToEmphasize": ["Linux", "Documentation"],
+      "skillsToEmphasize": [
+        "Linux",
+        "Documentation"
+      ],
       "bulletsToPrefer": [],
       "claimsToAvoid": [],
       "fitNotes": [],
-      "sourceFiles": ["roles/public_sector_it.md"]
+      "sourceFiles": [
+        "roles/public_sector_it.md"
+      ]
     }
   ],
   "jobScoutFilters": {
-    "roleRecipeFilters": ["general_swe", "full_stack_backend", "cyber_defense", "ai_tooling_simulation", "public_sector_it"],
-    "projectMatchFilters": ["ev_tracker", "network_security_lab", "the_charter"],
-    "skillFilters": ["Python", "FastAPI", "TypeScript", "Security", "Linux"],
-    "locationPreferenceNotes": ["Fixture — no location preference."],
-    "seniorityPositiveSignals": ["new grad", "junior", "associate", "entry-level", "early career", "graduate"],
-    "seniorityNegativeSignals": ["senior", "staff", "principal", "lead engineer", "manager", "10+ years", "15+ years"],
-    "clearanceSignals": ["clearance eligible", "able to obtain clearance", "u.s. citizen", "defense", "aerospace", "dod"],
-    "publicSectorSignals": ["county", "public sector", "government", "federal", "it analyst"],
+    "roleRecipeFilters": [
+      "general_swe",
+      "full_stack_backend",
+      "cyber_defense",
+      "ai_tooling_simulation",
+      "public_sector_it"
+    ],
+    "projectMatchFilters": [
+      "sample_automation_dashboard",
+      "demo_inventory_service",
+      "example_scheduling_tool"
+    ],
+    "skillFilters": [
+      "TypeScript",
+      "Node.js",
+      "SQLite",
+      "Linux",
+      "Testing",
+      "Documentation"
+    ],
+    "locationPreferenceNotes": [
+      "Fixture — no location preference."
+    ],
+    "seniorityPositiveSignals": [
+      "junior",
+      "associate",
+      "entry-level",
+      "early career"
+    ],
+    "seniorityNegativeSignals": [
+      "senior",
+      "staff",
+      "principal",
+      "lead engineer",
+      "manager",
+      "10+ years",
+      "15+ years"
+    ],
+    "clearanceSignals": [
+      "clearance eligible",
+      "able to obtain clearance",
+      "defense",
+      "aerospace",
+      "dod"
+    ],
+    "publicSectorSignals": [
+      "county",
+      "public sector",
+      "government",
+      "federal",
+      "it analyst"
+    ],
     "excludeOrCautionSignals": [
       "active clearance required",
       "ts/sci required",
@@ -166,71 +392,151 @@
   "claimsSafety": {
     "globalClaimsToAvoid": [
       "Exact user counts without verified metrics",
-      "enterprise-grade without evidence"
+      "production-scale claims without evidence"
     ],
-    "safePhrasingRules": ["Use project/lab wording for security work."],
-    "unsupportedClaims": ["PCI compliant without evidence"],
-    "needsEvidenceBeforeUsing": ["Production uptime metrics"]
+    "safePhrasingRules": [
+      "Use fictional project/lab wording for fixture examples."
+    ],
+    "unsupportedClaims": [
+      "Compliance claims without evidence"
+    ],
+    "needsEvidenceBeforeUsing": [
+      "Production uptime metrics"
+    ]
   },
   "metricsToGather": [
     {
-      "moduleId": "ev_tracker",
-      "metric": "Number of beta testers",
-      "whyItMatters": "Supports trusted-beta claims",
+      "moduleId": "sample_automation_dashboard",
+      "metric": "Number of demo scenarios",
+      "whyItMatters": "Supports fixture coverage claims",
       "status": "missing"
     },
     {
-      "moduleId": "the_charter",
-      "metric": "Full pytest suite pass",
-      "whyItMatters": "Required before full-suite claims",
+      "moduleId": "example_scheduling_tool",
+      "metric": "Fixture test pass",
+      "whyItMatters": "Supports deterministic test claims",
       "status": "partial"
     }
   ],
   "interviewStories": [
     {
-      "id": "ev_tracker_auth",
-      "title": "EV Tracker — Auth and isolation",
-      "themes": ["security", "full_stack"],
-      "modules": ["ev_tracker"],
-      "situation": "Multi-user data needed isolation.",
-      "action": "Added auth and per-user scoping.",
-      "result": "User-scoped workflows.",
-      "sourceFiles": ["notes/interview_story_bank.md"]
+      "id": "sample_automation_access_control",
+      "title": "Sample Automation Dashboard — Access control demo",
+      "themes": [
+        "security",
+        "full_stack"
+      ],
+      "modules": [
+        "sample_automation_dashboard"
+      ],
+      "situation": "Fictional demo records required isolated access.",
+      "action": "Added role checks and scoped sample records.",
+      "result": "Synthetic workflows stayed isolated by role.",
+      "sourceFiles": [
+        "notes/interview_story_bank.md"
+      ]
     }
   ],
   "matchingHints": {
     "roleKeywordMap": {
-      "full_stack_backend": ["fastapi", "backend", "api", "postgresql", "docker", "next.js"],
-      "cyber_defense": ["security", "cybersecurity", "vulnerability", "linux", "clearance", "defense"],
-      "ai_tooling_simulation": ["simulation", "ai", "llm", "pytest", "testing", "diagnostics"],
-      "public_sector_it": ["government", "public sector", "county", "it analyst"],
-      "general_swe": ["software engineer", "new grad", "junior", "python"]
+      "full_stack_backend": [
+        "node.js",
+        "backend",
+        "api",
+        "sqlite",
+        "docker"
+      ],
+      "cyber_defense": [
+        "security",
+        "cybersecurity",
+        "logging",
+        "linux",
+        "access control",
+        "defense"
+      ],
+      "ai_tooling_simulation": [
+        "simulation",
+        "scheduling",
+        "testing",
+        "diagnostics",
+        "queues"
+      ],
+      "public_sector_it": [
+        "government",
+        "public sector",
+        "it analyst",
+        "documentation",
+        "support"
+      ],
+      "general_swe": [
+        "software engineer",
+        "junior",
+        "entry-level",
+        "typescript",
+        "testing"
+      ]
     },
     "moduleKeywordMap": {
-      "ev_tracker": ["fastapi", "next.js", "postgresql", "analytics", "docker"],
-      "network_security_lab": ["security", "wireshark", "ctf", "linux", "exploitation"],
-      "the_charter": ["simulation", "ai", "pytest", "diagnostics"]
+      "sample_automation_dashboard": [
+        "node.js",
+        "sqlite",
+        "dashboard",
+        "docker",
+        "api"
+      ],
+      "demo_inventory_service": [
+        "security",
+        "logging",
+        "linux",
+        "access control",
+        "documentation"
+      ],
+      "example_scheduling_tool": [
+        "simulation",
+        "scheduling",
+        "testing",
+        "diagnostics",
+        "queues"
+      ]
     },
     "strongFitCombinations": [
       {
         "roleRecipeId": "full_stack_backend",
-        "moduleIds": ["ev_tracker"],
-        "reason": "EV Tracker is primary full-stack proof."
+        "moduleIds": [
+          "sample_automation_dashboard"
+        ],
+        "reason": "Sample Automation Dashboard is the primary full-stack fixture."
       }
     ],
     "weakFitWarnings": [
-      { "signal": "principal engineer", "reason": "Too senior for new-grad positioning." },
-      { "signal": "10+ years", "reason": "Experience mismatch." },
-      { "signal": "active clearance required", "reason": "Eligible only; active clearance not documented." },
-      { "signal": "no new grads", "reason": "Direct conflict with positioning." }
+      {
+        "signal": "principal engineer",
+        "reason": "Too senior for the synthetic fixture profile."
+      },
+      {
+        "signal": "10+ years",
+        "reason": "Experience mismatch for the synthetic fixture."
+      },
+      {
+        "signal": "active clearance required",
+        "reason": "Active clearance is not part of the fixture."
+      },
+      {
+        "signal": "no new grads",
+        "reason": "Generic early-career caution signal used for matching tests."
+      }
     ]
   },
   "extractionMetadata": {
     "schemaVersion": 1,
     "generatedAt": "2026-06-10T12:00:00.000Z",
     "sourceRepo": "career-source-fixture",
-    "filesScanned": ["fixture.md"],
+    "filesScanned": [
+      "fixture.md"
+    ],
     "filesMissing": [],
-    "warnings": ["Synthetic fixture for tests only."]
+    "warnings": [
+      "Synthetic fixture for tests only."
+    ]
   }
 }

@@ -48,28 +48,28 @@ describe("careerPackRefresh", () => {
     ];
 
     const summary = summarizeCareerPackRefresh(stored, incoming);
-    expect(summary.moduleChanges.updated).toEqual(["ev_tracker"]);
+    expect(summary.moduleChanges.updated).toEqual(["sample_automation_dashboard"]);
     expect(summary.isNewerThanStored).toBe(true);
     expect(hasCareerPackRefreshChanges(summary)).toBe(true);
-    expect(formatCareerPackRefreshSummary(summary)[0]).toContain("ev_tracker");
+    expect(formatCareerPackRefreshSummary(summary)[0]).toContain("sample_automation_dashboard");
   });
 
   it("detects added and removed modules", () => {
     const pack = loadFixturePack();
     const stored = { pack, importedAt: "2026-06-10T13:00:00.000Z" };
     const incoming: CareerSourcePackV1 = structuredClone(pack);
-    incoming.resumeModules = incoming.resumeModules.filter((module) => module.id !== "the_charter");
+    incoming.resumeModules = incoming.resumeModules.filter((module) => module.id !== "example_scheduling_tool");
     incoming.resumeModules.push({
-      id: "auditwiseai",
-      title: "AuditWiseAI",
+      id: "sample_reporting_tool",
+      title: "Sample Reporting Tool",
       category: "project",
-      summary: "Audit tooling project.",
+      summary: "Synthetic reporting project.",
       tags: ["software"],
-      skills: ["Python"],
-      bullets: ["Built audit triage tooling."],
+      skills: ["TypeScript"],
+      bullets: ["Built deterministic report fixtures."],
       bestFor: ["software"],
       proof: [],
-      sourceFiles: ["projects/auditwiseai.md"],
+      sourceFiles: ["projects/sample_reporting_tool.md"],
       confidence: "medium",
       claimsToAvoid: [],
       metricsToGather: [],
@@ -77,8 +77,8 @@ describe("careerPackRefresh", () => {
     });
 
     const summary = summarizeCareerPackRefresh(stored, incoming);
-    expect(summary.moduleChanges.added).toEqual(["auditwiseai"]);
-    expect(summary.moduleChanges.removed).toEqual(["the_charter"]);
+    expect(summary.moduleChanges.added).toEqual(["sample_reporting_tool"]);
+    expect(summary.moduleChanges.removed).toEqual(["example_scheduling_tool"]);
   });
 
   it("isIncomingPackNewer when no stored pack", () => {

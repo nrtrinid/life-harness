@@ -26,25 +26,25 @@
           "company": "Example Robotics",
           "roleTitle": "Software Engineer",
           "sourceUrl": "https://example.com/jobs/software-engineer",
-          "jobDescription": "Build TypeScript and Python tools for robotics operations.",
+          "jobDescription": "Build TypeScript tools for fictional workflow operations.",
           "roleType": "software",
           "applicationStatus": "inbox",
-          "resumeAngle": "Software engineer with hands-on TypeScript, Python, product tooling, and security-aware development experience.",
-          "projectsToEmphasize": "Life Harness / Local Scout; EV Tracker / Kalshi Market Tooling",
-          "bulletsToEmphasize": "Use approved module bullets only.",
+          "resumeAngle": "Synthetic software candidate with demo project, testing, and documentation examples.",
+          "projectsToEmphasize": "Example Scheduling Tool; Sample Automation Dashboard",
+          "bulletsToEmphasize": "Use approved synthetic module bullets only.",
           "jobCandidateId": "candidate_sample_application",
           "resumeDraftPacket": {
             "createdAt": "2026-06-10T12:00:00.000Z",
             "sourceCandidateId": "candidate_sample_application",
             "company": "Example Robotics",
             "roleTitle": "Software Engineer",
-            "resumeAngle": "Software engineer with hands-on TypeScript, Python, product tooling, and security-aware development experience.",
+            "resumeAngle": "Synthetic software candidate with demo project, testing, and documentation examples.",
             "selectedModuleIds": [
-              "resume-asu",
-              "resume-tech-skills",
-              "resume-life-harness",
-              "resume-ev-tracker",
-              "resume-legoland"
+              "resume-example-university",
+              "resume-demo-skill-cluster",
+              "resume-example-scheduler",
+              "resume-sample-automation",
+              "resume-example-retail"
             ],
             "sectionCoverage": [
               "education",
@@ -54,12 +54,12 @@
             ],
             "missingEvidence": [
               {
-                "moduleId": "resume-life-harness",
-                "moduleTitle": "Life Harness / A770 Local Scout",
+                "moduleId": "resume-example-scheduler",
+                "moduleTitle": "Example Scheduling Tool",
                 "message": "No proof attached."
               }
             ],
-            "nextTinyAction": "Patch Life Harness / A770 Local Scout: No proof attached."
+            "nextTinyAction": "Patch Example Scheduling Tool: No proof attached."
           }
         }
       }
@@ -75,171 +75,168 @@
     },
     "resumeModules": [
       {
-        "id": "resume-asu",
-        "title": "ASU Computer Science / Cybersecurity",
+        "id": "resume-example-university",
+        "title": "Example State University / Computer Science",
         "category": "education",
-        "summary": "Computer science foundation with cybersecurity coursework.",
+        "summary": "Synthetic computer science education fixture for public demos.",
         "tags": [
           "computer-science",
-          "cybersecurity",
+          "software",
           "education"
         ],
         "bullets": [
-          "Relevant Coursework: Computer Network Security, Distributed Software Development, Information Assurance, Human-Computer Interaction."
+          "Completed fictional coursework in software testing and data modeling",
+          "Built classroom demo projects with documented requirements"
         ],
         "skills": [
           "computer science",
-          "cybersecurity",
-          "security"
+          "software testing",
+          "data modeling"
         ],
         "bestFor": [
           "software",
-          "cybersecurity",
           "it",
           "full_stack"
         ],
         "proof": [
-          "Degree progress documented"
+          "Synthetic education fixture"
         ],
         "isActive": true,
         "resumePlacement": {
           "section": "education",
           "heading": "Example State University",
-          "detail": "B.S. Computer Science (Cybersecurity)",
-          "date": "May 2026",
+          "detail": "B.S. Computer Science (synthetic fixture)",
+          "date": "Demo graduation",
           "order": 10
         }
       },
       {
-        "id": "resume-tech-skills",
-        "title": "Technical Skills: Python / TypeScript / FastAPI / React / Postgres",
+        "id": "resume-demo-skill-cluster",
+        "title": "Demo Development Toolkit",
         "category": "skill_cluster",
-        "summary": "Core stack for product and backend work.",
+        "summary": "Synthetic skills cluster for deterministic matching demos.",
         "tags": [
-          "python",
           "typescript",
-          "react",
-          "fastapi",
-          "postgres"
+          "git",
+          "linux",
+          "testing"
         ],
         "bullets": [
-          "Built APIs with FastAPI and Postgres",
-          "Shipped React and React Native interfaces in TypeScript"
-        ],
-        "skills": [
-          "Python",
-          "TypeScript",
-          "React",
-          "FastAPI",
-          "Postgres"
-        ],
-        "bestFor": [
-          "software",
-          "full_stack",
-          "data_finance"
-        ],
-        "proof": [
-          "Project repos available"
-        ],
-        "isActive": true,
-        "resumePlacement": {
-          "section": "skills",
-          "heading": "Technical",
-          "detail": "Python, TypeScript, React, FastAPI, Postgres",
-          "order": 10
-        }
-      },
-      {
-        "id": "resume-life-harness",
-        "title": "Life Harness / A770 Local Scout",
-        "category": "project",
-        "summary": "Executive-function board and local AI gateway experimentation.",
-        "tags": [
-          "react-native",
-          "expo",
-          "product",
-          "local-ai"
-        ],
-        "bullets": [
-          "Scaffolded career-first Momentum Board v0.1",
-          "Kept local AI gateway separate from v0.1 app dependencies"
+          "Used TypeScript and Git in fictional demo projects",
+          "Worked with Linux and automated tests in sample workflows"
         ],
         "skills": [
           "TypeScript",
-          "React",
-          "FastAPI",
-          "product design"
-        ],
-        "projects": [
-          "Life Harness"
+          "Git",
+          "Linux",
+          "Testing"
         ],
         "bestFor": [
           "software",
           "full_stack",
           "it"
         ],
+        "proof": [
+          "Synthetic skills fixture"
+        ],
         "isActive": true,
         "resumePlacement": {
-          "section": "projects",
-          "heading": "Life Harness / Local Scout",
-          "detail": "React Native, TypeScript, FastAPI",
-          "date": "2026",
+          "section": "skills",
+          "heading": "Technical",
+          "detail": "TypeScript, Git, Linux, Testing",
           "order": 10
         }
       },
       {
-        "id": "resume-ev-tracker",
-        "title": "EV Tracker / Kalshi",
+        "id": "resume-example-scheduler",
+        "title": "Example Scheduling Tool",
         "category": "project",
-        "summary": "Market analysis tooling with real decision pressure and fair-value notes.",
+        "summary": "Synthetic scheduling workflow used to demonstrate queue and status behavior.",
         "tags": [
-          "markets",
-          "analysis",
-          "kalshi",
-          "decision-making"
+          "scheduling",
+          "workflow",
+          "testing"
         ],
         "bullets": [
-          "Built market review workflow with fair-value notes",
-          "Used Python to analyze market pricing signals"
+          "Built a fictional scheduling workflow with sample queue states",
+          "Added deterministic tests for status transitions"
         ],
         "skills": [
-          "Python",
-          "analysis",
-          "markets"
+          "workflow design",
+          "testing",
+          "scheduling"
         ],
         "projects": [
-          "EV Tracker"
+          "Example Scheduling Tool"
         ],
         "bestFor": [
-          "data_finance",
           "software",
-          "full_stack"
+          "full_stack",
+          "it"
         ],
         "proof": [
-          "Wrote one fair-value market note"
+          "Synthetic demo fixture"
         ],
         "isActive": true,
         "resumePlacement": {
           "section": "projects",
-          "heading": "EV Tracker / Kalshi Market Tooling",
-          "detail": "Python, market analysis, fair-value notes",
-          "date": "2025 - 2026",
+          "heading": "Example Scheduling Tool",
+          "detail": "Workflow design, scheduling, testing",
+          "date": "Demo",
+          "order": 10
+        }
+      },
+      {
+        "id": "resume-sample-automation",
+        "title": "Sample Automation Dashboard",
+        "category": "project",
+        "summary": "Synthetic dashboard demo for workflow automation and reporting.",
+        "tags": [
+          "automation",
+          "dashboard",
+          "testing"
+        ],
+        "bullets": [
+          "Built a fictional workflow dashboard with deterministic sample data",
+          "Added automated checks for demo status updates"
+        ],
+        "skills": [
+          "TypeScript",
+          "testing",
+          "automation"
+        ],
+        "projects": [
+          "Sample Automation Dashboard"
+        ],
+        "bestFor": [
+          "software",
+          "full_stack"
+        ],
+        "proof": [
+          "Synthetic demo fixture"
+        ],
+        "isActive": true,
+        "resumePlacement": {
+          "section": "projects",
+          "heading": "Sample Automation Dashboard",
+          "detail": "TypeScript, automation, testing",
+          "date": "Demo",
           "order": 20
         }
       },
       {
-        "id": "resume-legoland",
-        "title": "Legoland Robotics / Customer-Facing",
+        "id": "resume-example-retail",
+        "title": "Example Retail Associate",
         "category": "experience",
-        "summary": "Customer-facing robotics and teamwork in a high-traffic environment.",
+        "summary": "Synthetic customer-service experience for public resume demos.",
         "tags": [
           "customer-service",
-          "robotics",
-          "teamwork"
+          "teamwork",
+          "operations"
         ],
         "bullets": [
-          "Supported guest-facing robotics experiences",
-          "Worked with team under live operational pressure"
+          "Assisted fictional customers during sample service scenarios",
+          "Coordinated routine handoffs with a demo team"
         ],
         "skills": [
           "communication",
@@ -251,14 +248,14 @@
           "other"
         ],
         "proof": [
-          "Prior role documented"
+          "Synthetic experience fixture"
         ],
         "isActive": true,
         "resumePlacement": {
           "section": "additional_experience",
-          "heading": "Legoland Robotics / Customer-Facing Operations",
-          "detail": "Guest-facing robotics and team operations",
-          "date": "Prior Experience",
+          "heading": "Example Retail Associate",
+          "detail": "Synthetic customer service and team operations",
+          "date": "Demo experience",
           "order": 10
         }
       }

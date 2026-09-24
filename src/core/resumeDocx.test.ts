@@ -78,7 +78,7 @@ describe("resumeDocx", () => {
 
     expect(xml).toMatch(/<w:b\/>[\s\S]*<w:t[^>]*>SUMMARY<\/w:t>/);
     expect(xml).toMatch(/<w:b\/>[\s\S]*<w:t[^>]*>Languages: <\/w:t>/);
-    expect(xml).toMatch(/<w:b\/>[\s\S]*<w:t[^>]*>Market Analytics &amp; Risk Platform/);
+    expect(xml).toMatch(/<w:b\/>[\s\S]*<w:t[^>]*>Sample Automation Dashboard/);
   });
 
   it("adds bottom borders to section headings", async () => {
@@ -103,10 +103,10 @@ describe("resumeDocx", () => {
     const xml = await documentXml(sampleDraft as ResumeDocxDraft);
     const text = documentText(xml);
 
-    expect(text).toContain("April 2023 – July 2023");
-    expect(text).toContain("August 2023 – May 2026");
-    expect(text).not.toMatch(/\bapril\b/i);
-    expect(text).not.toMatch(/\bseptember\b/i);
+    expect(text).toContain("January 2030 – March 2030");
+    expect(text).toContain("September 2030 – December 2030");
+    expect(text).not.toContain("jan 2030");
+    expect(text).not.toContain("sep 2030");
   });
 
   it("does not duplicate Technical Skills labels in skill lines", async () => {

@@ -4,173 +4,180 @@ import type { JobCandidate, JobSource, ResumeModule } from "../core/types";
 
 export const seedResumeModules: ResumeModule[] = [
   createResumeModule({
-    id: "resume-ev-tracker",
-    title: "EV Tracker / Kalshi",
+    id: "resume-sample-automation",
+    title: "Sample Automation Dashboard",
     category: "project",
-    summary: "Market analysis tooling with real decision pressure and fair-value notes.",
-    tags: ["markets", "analysis", "kalshi", "decision-making"],
+    summary: "Synthetic dashboard demo for workflow automation and reporting.",
+    tags: ["automation", "dashboard", "testing"],
     bullets: [
-      "Built market review workflow with fair-value notes",
-      "Used Python to analyze market pricing signals"
+      "Built a fictional workflow dashboard with deterministic sample data",
+      "Added automated checks for demo status updates"
     ],
-    skills: ["Python", "analysis", "markets"],
-    projects: ["EV Tracker"],
-    bestFor: ["data_finance", "software", "full_stack"],
-    proof: ["Wrote one fair-value market note"],
+    skills: ["TypeScript", "testing", "automation"],
+    projects: ["Sample Automation Dashboard"],
+    bestFor: ["software", "full_stack"],
+    proof: ["Synthetic demo fixture"],
     isActive: true,
     resumePlacement: {
       section: "projects",
-      heading: "EV Tracker / Kalshi Market Tooling",
-      detail: "Python, market analysis, fair-value notes",
-      date: "2025 - 2026",
+      heading: "Sample Automation Dashboard",
+      detail: "TypeScript, automation, testing",
+      date: "Demo",
       order: 20
     }
   }),
   createResumeModule({
-    id: "resume-text-rpg",
-    title: "Text RPG",
+    id: "resume-demo-inventory",
+    title: "Demo Inventory Service",
     category: "project",
-    summary: "Creative game systems with tests and enemy behavior work.",
-    tags: ["game-dev", "typescript", "testing"],
+    summary: "Synthetic inventory API fixture with deterministic validation.",
+    tags: ["api", "inventory", "testing"],
     bullets: [
-      "Implemented enemy behavior tests for combat loop",
-      "Maintained creative project with low-friction re-entry"
+      "Implemented fictional inventory endpoints for demo records",
+      "Validated sample inputs with repeatable tests"
     ],
-    skills: ["TypeScript", "testing", "game systems"],
-    projects: ["Text RPG"],
+    skills: ["API design", "TypeScript", "testing"],
+    projects: ["Demo Inventory Service"],
     bestFor: ["software", "full_stack"],
+    proof: ["Synthetic demo fixture"],
     isActive: true,
     resumePlacement: {
       section: "projects",
-      heading: "Text RPG Systems",
-      detail: "TypeScript, testing, game systems",
-      date: "2025 - 2026",
+      heading: "Demo Inventory Service",
+      detail: "TypeScript, API design, testing",
+      date: "Demo",
       order: 30
     }
   }),
   createResumeModule({
-    id: "resume-life-harness",
-    title: "Life Harness / A770 Local Scout",
+    id: "resume-example-scheduler",
+    title: "Example Scheduling Tool",
     category: "project",
-    summary: "Executive-function board and local AI gateway experimentation.",
-    tags: ["react-native", "expo", "product", "local-ai"],
+    summary: "Synthetic scheduling workflow used to demonstrate queue and status behavior.",
+    tags: ["scheduling", "workflow", "testing"],
     bullets: [
-      "Scaffolded career-first Momentum Board v0.1",
-      "Kept local AI gateway separate from v0.1 app dependencies"
+      "Built a fictional scheduling workflow with sample queue states",
+      "Added deterministic tests for status transitions"
     ],
-    skills: ["TypeScript", "React", "FastAPI", "product design"],
-    projects: ["Life Harness"],
+    skills: ["workflow design", "testing", "scheduling"],
+    projects: ["Example Scheduling Tool"],
     bestFor: ["software", "full_stack", "it"],
+    proof: ["Synthetic demo fixture"],
     isActive: true,
     resumePlacement: {
       section: "projects",
-      heading: "Life Harness / Local Scout",
-      detail: "React Native, TypeScript, FastAPI",
-      date: "2026",
+      heading: "Example Scheduling Tool",
+      detail: "Workflow design, scheduling, testing",
+      date: "Demo",
       order: 10
     }
   }),
   createResumeModule({
-    id: "resume-legoland",
-    title: "Legoland Robotics / Customer-Facing",
+    id: "resume-example-retail",
+    title: "Example Retail Associate",
     category: "experience",
-    summary: "Customer-facing robotics and teamwork in a high-traffic environment.",
-    tags: ["customer-service", "robotics", "teamwork"],
+    summary: "Synthetic customer-service experience for public resume demos.",
+    tags: ["customer-service", "teamwork", "operations"],
     bullets: [
-      "Supported guest-facing robotics experiences",
-      "Worked with team under live operational pressure"
+      "Assisted fictional customers during sample service scenarios",
+      "Coordinated routine handoffs with a demo team"
     ],
     skills: ["communication", "teamwork", "operations"],
     bestFor: ["it", "other"],
+    proof: ["Synthetic experience fixture"],
     isActive: true,
     resumePlacement: {
       section: "additional_experience",
-      heading: "Legoland Robotics / Customer-Facing Operations",
-      detail: "Guest-facing robotics and team operations",
-      date: "Prior Experience",
+      heading: "Example Retail Associate",
+      detail: "Synthetic customer service and team operations",
+      date: "Demo experience",
       order: 10
     }
   }),
   createResumeModule({
-    id: "resume-in-n-out",
-    title: "In-N-Out Operations / Teamwork",
+    id: "resume-sample-support",
+    title: "Sample Technical Support Assistant",
     category: "experience",
-    summary: "Fast-paced operations, reliability, and team coordination.",
-    tags: ["operations", "teamwork", "reliability"],
+    summary: "Synthetic support experience for troubleshooting and documentation demos.",
+    tags: ["support", "documentation", "teamwork"],
     bullets: [
-      "Maintained pace and quality under rush conditions",
-      "Coordinated with crew on repeatable operational tasks"
+      "Triaged fictional help requests using sample troubleshooting steps",
+      "Documented repeatable resolutions for demo scenarios"
     ],
-    skills: ["operations", "teamwork", "reliability"],
+    skills: ["communication", "troubleshooting", "documentation"],
     bestFor: ["it", "other"],
+    proof: ["Synthetic experience fixture"],
     isActive: true,
     resumePlacement: {
       section: "additional_experience",
-      heading: "In-N-Out Operations / Teamwork",
-      detail: "Fast-paced operations and reliability",
-      date: "Prior Experience",
+      heading: "Sample Technical Support Assistant",
+      detail: "Synthetic troubleshooting and documentation",
+      date: "Demo experience",
       order: 20
     }
   }),
   createResumeModule({
-    id: "resume-asu",
-    title: "ASU Computer Science / Cybersecurity",
+    id: "resume-example-university",
+    title: "Example State University / Computer Science",
     category: "education",
-    summary: "Computer science foundation with cybersecurity coursework.",
-    tags: ["computer-science", "cybersecurity", "education"],
+    summary: "Synthetic computer science education fixture for public demos.",
+    tags: ["computer-science", "software", "education"],
     bullets: [
-      "Studied computer science with security-focused coursework",
-      "Applied security concepts to project work"
+      "Completed fictional coursework in software testing and data modeling",
+      "Built classroom demo projects with documented requirements"
     ],
-    skills: ["computer science", "cybersecurity", "security"],
-    bestFor: ["software", "cybersecurity", "it", "full_stack"],
+    skills: ["computer science", "software testing", "data modeling"],
+    bestFor: ["software", "it", "full_stack"],
+    proof: ["Synthetic education fixture"],
     isActive: true,
     resumePlacement: {
       section: "education",
-      heading: "Arizona State University",
-      detail: "Computer Science, Cybersecurity coursework",
-      date: "Expected 2026",
+      heading: "Example State University",
+      detail: "B.S. Computer Science (synthetic fixture)",
+      date: "Demo graduation",
       order: 10
     }
   }),
   createResumeModule({
-    id: "resume-tech-skills",
-    title: "Technical Skills: Python / TypeScript / FastAPI / React / Postgres",
+    id: "resume-demo-skill-cluster",
+    title: "Demo Development Toolkit",
     category: "skill_cluster",
-    summary: "Core stack for product and backend work.",
-    tags: ["python", "typescript", "react", "fastapi", "postgres"],
+    summary: "Synthetic skills cluster for deterministic matching demos.",
+    tags: ["typescript", "git", "linux", "testing"],
     bullets: [
-      "Built APIs with FastAPI and Postgres",
-      "Shipped React and React Native interfaces in TypeScript"
+      "Used TypeScript and Git in fictional demo projects",
+      "Worked with Linux and automated tests in sample workflows"
     ],
-    skills: ["Python", "TypeScript", "React", "FastAPI", "Postgres"],
-    bestFor: ["software", "full_stack", "data_finance"],
+    skills: ["TypeScript", "Git", "Linux", "Testing"],
+    bestFor: ["software", "full_stack", "it"],
+    proof: ["Synthetic skills fixture"],
     isActive: true,
     resumePlacement: {
       section: "skills",
       heading: "Technical",
-      detail: "Python, TypeScript, React, FastAPI, Postgres",
+      detail: "TypeScript, Git, Linux, Testing",
       order: 10
     }
   }),
   createResumeModule({
-    id: "resume-security-dev",
-    title: "Security-Aware Development",
+    id: "resume-example-certification",
+    title: "Example Security Fundamentals Certificate",
     category: "certification",
-    summary: "Security-minded engineering habits and application security awareness.",
-    tags: ["security", "application-security", "secure-development"],
+    summary: "Synthetic training credential used only for public fixture behavior.",
+    tags: ["security-fundamentals", "training", "secure-coding"],
     bullets: [
-      "Applied security-aware development practices in project work",
-      "Reviewed application security requirements in job contexts"
+      "Completed fictional security fundamentals training",
+      "Practiced secure coding concepts in sample exercises"
     ],
-    skills: ["security", "application security", "secure development"],
+    skills: ["security fundamentals", "secure coding"],
     bestFor: ["cybersecurity", "software", "it"],
+    proof: ["Synthetic certification fixture"],
     isActive: true,
     resumePlacement: {
       section: "additional_experience",
-      heading: "Security-Aware Development",
-      detail: "Application security and secure development habits",
-      date: "2025 - 2026",
+      heading: "Example Security Fundamentals Certificate",
+      detail: "Synthetic certification fixture",
+      date: "Demo credential",
       order: 30
     }
   })
@@ -442,20 +449,20 @@ export const seedJobSources: JobSource[] = [
 
 const sampleCandidate = createJobCandidate(
   {
-    company: "Northrop Grumman",
+    company: "Example Software Co",
     roleTitle: "Software Engineer — Security",
-    sourceUrl: "https://jobs.northropgrumman.com/example",
+    sourceUrl: "https://example.com/jobs/security-engineer",
     location: "Remote",
     description:
-      "Seeking software engineer with Python, TypeScript, React, security, application security, and secure development experience.",
+      "Seeking software engineer with TypeScript, Git, Linux, testing, documentation, and security fundamentals experience.",
     roleType: "cybersecurity",
-    sourceId: "source-northrop",
+    sourceId: "source-manual",
     origin: "manual"
   },
   seedResumeModules,
   "saved"
 );
 
-sampleCandidate.id = "candidate-northrop-security";
+sampleCandidate.id = "candidate-example-security";
 
 export const seedJobCandidates: JobCandidate[] = [sampleCandidate];

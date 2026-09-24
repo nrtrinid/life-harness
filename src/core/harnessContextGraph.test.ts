@@ -85,7 +85,7 @@ describe("harnessContextGraph", () => {
       fitReasons: ["TypeScript overlap"],
       gaps: ["Kubernetes"],
       recommendedResumeAngle: "Lead with systems work.",
-      suggestedResumeModuleIds: ["resume-life-harness"]
+      suggestedResumeModuleIds: ["resume-example-scheduler"]
     };
     const resumeDraftPacket = buildResumeDraftPacket(
       candidate,

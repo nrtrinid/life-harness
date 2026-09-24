@@ -474,10 +474,10 @@ describe("mergeSeedDefaults", () => {
 
   it("adds new seed resume modules without overwriting existing ones", () => {
     const state = createSeedState();
-    state.resumeModules = state.resumeModules.filter((module) => module.id !== "resume-asu");
+    state.resumeModules = state.resumeModules.filter((module) => module.id !== "resume-example-university");
 
     const merged = mergeSeedDefaults(state).data;
-    expect(merged.resumeModules.some((module) => module.id === "resume-asu")).toBe(true);
+    expect(merged.resumeModules.some((module) => module.id === "resume-example-university")).toBe(true);
     expect(merged.resumeModules.length).toBe(seedResumeModules.length);
   });
 

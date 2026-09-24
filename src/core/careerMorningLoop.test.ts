@@ -215,9 +215,9 @@ describe("buildCareerMorningLoop", () => {
       proof: ["Transcript available."],
       resumePlacement: {
         section: "education",
-        heading: "Arizona State University",
+        heading: "Example State University",
         detail: "Computer Science",
-        date: "Expected 2026",
+        date: "Demo graduation",
         order: 10
       }
     });

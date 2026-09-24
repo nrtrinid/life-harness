@@ -113,7 +113,7 @@ describe("resume module mapping", () => {
     const mapped = mapPackModuleToResumeModule(parsed.pack.resumeModules[1]);
     expect(mapped.resumePlacement).toMatchObject({
       section: "projects",
-      heading: "Network Security Lab",
+      heading: "Demo Inventory Service",
       date: "2024-2026"
     });
   });
@@ -123,9 +123,9 @@ describe("resume module mapping", () => {
     const modules = parsed.resumeModules as Array<Record<string, unknown>>;
     modules[0].resumePlacement = {
       section: "projects",
-      heading: "EV Tracker",
-      detail: "FastAPI, Next.js",
-      date: "2026",
+      heading: "Sample Automation Dashboard",
+      detail: "Node.js, SQLite",
+      date: "Demo",
       order: 20
     };
     const result = parseCareerSourcePackJson(JSON.stringify(parsed));
@@ -136,8 +136,8 @@ describe("resume module mapping", () => {
     const mapped = mapPackModuleToResumeModule(result.pack.resumeModules[0]);
     expect(mapped.resumePlacement).toMatchObject({
       section: "projects",
-      heading: "EV Tracker",
-      date: "2026",
+      heading: "Sample Automation Dashboard",
+      date: "Demo",
       order: 20
     });
   });

@@ -2,89 +2,89 @@
   "profile": {
     "name": "Sample Candidate",
     "contactItems": [
-      "555-010-2026",
+      "555-010-3030",
       "candidate@example.com",
       "linkedin.com/in/sample-candidate",
       "github.com/sample"
     ]
   },
-  "summary": "Recent B.S. Computer Science graduate with a cybersecurity emphasis. Hands-on experience building full-stack, security-aware, and AI-assisted systems using Python, TypeScript/JavaScript, C++, FastAPI, React/Next.js, PostgreSQL, external API integration, diagnostics, and production deployment.",
+  "summary": "Synthetic software candidate used to validate resume rendering. All education, projects, skills, and experience below are fictional demo content.",
   "education": [
     {
-      "degree": "B.S. Computer Science (Cybersecurity)",
-      "date": "May 2026",
-      "school": "Example State University, Tempe, AZ | School of Computing",
-      "detailRight": "GPA: 3.32",
+      "degree": "B.S. Computer Science (Synthetic Fixture)",
+      "date": "Demo graduation",
+      "school": "Example State University | Demo School of Computing",
+      "detailRight": "Academic note: synthetic fixture",
       "details": [
-        "Relevant Coursework: Computer Network Security, Distributed Software Development, Computer Forensics, Information Assurance, Human-Computer Interaction, Probability & Statistics."
+        "Sample Coursework: Software Testing, Data Modeling, User Interface Design."
       ]
     }
   ],
   "skills": [
     {
       "label": "Languages",
-      "skills": "Python, TypeScript/JavaScript, C++, Java, SQL, C#, Bash, Assembly (x86-64)"
+      "skills": "TypeScript, Go, SQL"
     },
     {
       "label": "Backend & Data",
-      "skills": "FastAPI, Pydantic, PostgreSQL, REST APIs, Docker, Git/GitHub, Linux/Unix"
+      "skills": "Node.js, SQLite, REST APIs"
     },
     {
-      "label": "Frontend & Cloud",
-      "skills": "Next.js, React, Tailwind CSS, Vercel, React Query"
+      "label": "Frontend & Tools",
+      "skills": "HTML/CSS, React, Git"
     },
     {
-      "label": "Security & AI",
-      "skills": "Wireshark, Nmap, Ghidra, GDB, RBAC, OWASP, API integration, prompt engineering"
+      "label": "Quality & Systems",
+      "skills": "Linux, Unit Testing, Documentation"
     }
   ],
   "projects": [
     {
-      "title": "Market Analytics & Risk Platform",
-      "meta": "Next.js, FastAPI, PostgreSQL, Docker",
-      "date": "2025-Present",
+      "title": "Sample Automation Dashboard",
+      "meta": "TypeScript, Node.js, SQLite",
+      "date": "Demo",
       "bullets": [
-        "Built and deployed a full-stack analytics platform that ingests live market data, normalizes external API responses, calculates expected value, and tracks user outcomes through authenticated workflows.",
-        "Integrated public data feeds, database policies, deployment bridge routes, and readiness diagnostics for production traffic.",
-        "Shipped beta diagnostics including admin health checks, scheduler heartbeats, readiness endpoints, and external-tester analytics."
+        "Built a fictional workflow dashboard backed by deterministic sample records.",
+        "Added mock API routes and automated checks for status transitions.",
+        "Documented setup and verification steps for repeatable public demos."
       ]
     },
     {
-      "title": "AI Simulation & Diagnostics Lab",
-      "meta": "Python, Pytest, YAML, Rich/Textual",
-      "date": "2026",
+      "title": "Demo Inventory Service",
+      "meta": "Go, SQLite, REST",
+      "date": "Demo",
       "bullets": [
-        "Developed deterministic Python simulations for evaluating decision policies across generated scenarios and configurable environment behaviors.",
-        "Built counterfactual sweeps, policy-band reports, encounter attribution, balance gates, and automated tests to identify weak policies and regression risks.",
-        "Designed a strict Pydantic/YAML content pipeline with cross-reference validation and JSON save/load."
+        "Implemented fictional inventory endpoints using generated fixture data.",
+        "Added validation and audit-event examples for deterministic tests.",
+        "Created repeatable test cases for create, update, and lookup flows."
       ]
     },
     {
-      "title": "Network Security & Offensive Operations Laboratory",
-      "meta": "Python, Ghidra, GDB, Wireshark",
-      "date": "Fall 2024",
+      "title": "Example Scheduling Tool",
+      "meta": "Go, Queues, Testing",
+      "date": "Demo",
       "bullets": [
-        "Completed 50+ CTF challenges across web, network, and binary exploitation, scripting attacks with Python and analyzing packet captures for protocol anomalies.",
-        "Reverse engineered x86-64 binaries with Ghidra and GDB, crafting buffer-overflow and ROP-chain exploits to bypass memory protections.",
-        "Conducted web and network security testing across SQL injection, XSS, command injection, packet analysis, and protocol-level anomaly detection workflows."
+        "Developed a fictional scheduling workflow for queue and timing demonstrations.",
+        "Built deterministic checks for schedule creation and status changes.",
+        "Added diagnostics that report sample queue state without external services."
       ]
     }
   ],
   "additionalExperience": [
     {
-      "title": "STEM Education & Robotics Instructor",
-      "meta": "Example Learning Center | Tempe, AZ",
-      "date": "Apr 2023-Jul 2023",
+      "title": "Example Retail Associate",
+      "meta": "Example Market | Demo City",
+      "date": "jan 2030-mar 2030",
       "bullets": [
-        "Taught robotics programming concepts to student groups, translating loops, conditionals, and robotics logic for non-technical audiences."
+        "Assisted fictional customers and coordinated routine handoffs in sample service scenarios."
       ]
     },
     {
-      "title": "Software Engineering Bootcamp",
-      "meta": "Student Developer Association | Tempe, AZ",
-      "date": "Aug 2023-May 2026",
+      "title": "Sample Technical Support Assistant",
+      "meta": "Demo Help Desk | Demo City",
+      "date": "sep 2030-dec 2030",
       "bullets": [
-        "Completed API and cloud architecture training; built a deployed prototype automating data-retrieval tasks."
+        "Triaged fictional support requests and documented repeatable troubleshooting steps."
       ]
     }
   ]
