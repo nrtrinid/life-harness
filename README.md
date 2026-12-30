@@ -1,8 +1,45 @@
-# Life Harness v0.1
+# Life Harness
 
-Life Harness is a local, low-friction executive-function board. v0.1 proves the core loop: open the app, see what matters, start one thing, log it, and recover when behind.
+A local-first work board and a set of tools for running and reviewing software changes. I built the board to answer a practical question after an interruption. **What was I working on, and what can I safely resume?**
 
-State persists locally on web via JSON snapshot (v0.5). No auth, cloud sync, or AI in the core app loop.
+[Interactive walkthrough](https://nicktrinidad.vercel.app/#life-harness) · [Sprint runner](services/feature-sprint-runner/README.md) · [Product design](docs/01_final_design_doc.md)
+
+## What happens if a worker disappears?
+
+A lost connection can leave the caller unsure whether a command started. Retrying could repeat the work. The optional TypeScript runner writes a claim to a local journal before launching a provider. An attempt ID is bound to the requested action.
+
+| Event | Runner behavior |
+| --- | --- |
+| The caller repeats a completed request | Replay the stored result. |
+| The same ID arrives with different inputs | Return a conflict. |
+| The process restarts with a previously running, spawned attempt | Record the interruption and leave the decision to resume explicit. |
+
+The guarantee applies to one runner process owning its journal. Two processes sharing a directory would need additional coordination. The [journal documentation](services/feature-sprint-runner/README.md#durable-attempt-journal-single-action) describes the failure modes.
+
+## How I verify a patch
+
+I use separate Git worktrees to isolate changes and check the revision and file scope independently. In one recorded run, a tester disconnected. I resumed checks on the same revision and verified 21 focused tests and a TypeScript check. In a different run, an independent check found an unverified project date in the exported Word file. I rejected that change.
+
+The [recorded runs](https://nicktrinidad.vercel.app/#life-harness) describe local development work. The interactive walkthrough uses scripted examples. Some experiments live outside this public branch.
+
+### Separate experiment in concurrent writes
+
+I tested a persistence change for a local GPU lease broker. Even status requests could trigger overlapping saves. The candidate captured snapshots before serializing writes and replacing the file atomically.
+
+| Offline test | Successful HTTP responses | HTTP 500 responses |
+| --- | ---: | ---: |
+| Original, 48 concurrent requests | 16 | 32 |
+| Queued writes, 48 concurrent requests | 48 | 0 |
+
+The candidate passed 193 offline tests. This was a single-process experiment, separate from the sprint runner above. The broker implementation is outside this checkout. The test does not establish live GPU reliability, multi-process safety or the cause of the earlier disconnection.
+
+## Other entry points
+
+- [Career pipeline](src/core/careerPipeline.ts) collects follow-ups and job-source checks.
+- [Career Source import](docs/career-source-pack-import-v0.12.md) describes how the app filters candidate records.
+- [Contribution guide](CONTRIBUTING.md) covers the development workflow.
+
+The board runs locally with a JSON snapshot on web. The core loop works without an AI provider.
 
 ## Start (web)
 
